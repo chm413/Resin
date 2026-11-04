@@ -26,6 +26,9 @@ import (
 //   - Proxy values such as "Tor", "VPN", "Public Proxy" => yes;
 //     "Data Center" only sets IsDatacenter, because it describes network type
 //     rather than confirmed proxy use.
+//   - "Network Type" is normalized into the Type* network classification
+//     (datacenter / cdn / isp / education / ...), which replaces the older
+//     native/broadcast heuristic.
 //   - Fraud Score is parsed as 0-100 when present.
 const iplocationEndpoint = "https://www.iplocation.net/ip-lookup"
 
@@ -107,7 +110,7 @@ func parseIPLocationHTML(body []byte) (Verdict, error) {
 	proxy := cards["proxy"]
 	tor := cards["tor"]
 	fraud := cards["fraud score"]
-	networkType := cards["network type"]
+	networkType := ParseNetworkType(cards["network type"])
 
 	if vpn == "" && proxy == "" && tor == "" {
 		return Verdict{}, fmt.Errorf("ipintel: iplocation response missing security cards")
@@ -117,14 +120,13 @@ func parseIPLocationHTML(body []byte) (Verdict, error) {
 	torDetected := iplocationDetected(tor)
 	proxyValue := strings.TrimSpace(proxy)
 	proxyDetected := iplocationDetected(proxyValue)
-	datacenter := containsFold(proxyValue, "data center") ||
-		containsFold(networkType, "data center") ||
-		containsFold(networkType, "hosting")
+	datacenter := networkType == TypeDatacenter || containsFold(proxyValue, "data center")
 
 	isProxy := vpnDetected || torDetected || (proxyDetected && !containsFold(proxyValue, "data center"))
 
 	verdict := Verdict{
 		Source:       ProviderIPLocation,
+		NetworkType:  networkType,
 		IsVPN:        boolPtr(vpnDetected),
 		IsTor:        boolPtr(torDetected),
 		IsDatacenter: boolPtr(datacenter),

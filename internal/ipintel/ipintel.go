@@ -1,34 +1,129 @@
-// Package ipintel derives IP-type intelligence for proxy egress addresses.
+// Package ipintel derives IP intelligence for proxy egress addresses.
 //
-// Two independent questions are answered:
+// Two independent questions are answered, both from external providers:
 //
-//  1. Native vs broadcast — purely local. An address is "native" when the
-//     country in which the network is registered matches the country GeoIP
-//     observes for it, and "broadcast" when they differ. This is the same
-//     heuristic used by IP-quality tooling in the proxy market. It needs no
-//     external service: MaxMind-compatible databases expose both
-//     `country.iso_code` and `registered_country.iso_code`.
+//  1. Network type — how the address is actually used (datacenter, CDN,
+//     fixed-line ISP, residential, education, government, ...). Providers
+//     report an IP2Location-style usage code such as "(DCH) - Data Center",
+//     which ParseNetworkType normalizes into the Type* constants. This
+//     replaces the earlier native/broadcast heuristic, which only compared
+//     the registered country with the observed one.
 //
-//  2. Proxy annotation — requires an external reputation provider. Providers
-//     are pluggable and disabled by default because every lookup consumes a
-//     quota. See data sources comparison in doc/IP-INTELLIGENCE.md.
+//  2. Proxy annotation — whether the address is flagged as a
+//     proxy/VPN/Tor/anonymizer. Providers are pluggable and disabled by
+//     default because every lookup consumes a quota. See the data source
+//     comparison in doc/IP-INTELLIGENCE.zh-CN.md.
+//
+// Local GeoIP lookups still supply the observed/registered country for region
+// display and filtering, but they no longer decide the network type.
 package ipintel
 
 import (
 	"context"
 	"net/netip"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-// IP type values (kept in sync with internal/node).
+// Network type values (kept in sync with internal/node).
+//
+// These replace the older native/broadcast heuristic. Providers classify an
+// address by how the network is actually used — data center, CDN, ISP,
+// education, government and so on — which is what operators care about when
+// judging an egress IP. The raw provider label looks like
+// "(DCH) - Data Center"; the parenthesized code is IP2Location's usage type.
 const (
-	TypeUnknown   = ""
-	TypeNative    = "native"
-	TypeBroadcast = "broadcast"
+	TypeUnknown        = ""
+	TypeDatacenter     = "datacenter"      // (DCH)
+	TypeCDN            = "cdn"             // (CDN)
+	TypeISP            = "isp"             // (ISP)
+	TypeMobile         = "mobile"          // (MOB)
+	TypeResidential    = "residential"     // (RES)
+	TypeCommercial     = "commercial"      // (COM)
+	TypeOrganization   = "organization"    // (ORG)
+	TypeEducation      = "education"       // (EDU)
+	TypeGovernment     = "government"      // (GOV)
+	TypeMilitary       = "military"        // (MIL)
+	TypeSearchEngine   = "search-engine"   // (SES)
+	TypeCorporateProxy = "corporate-proxy" // (CPN)
+	TypeSatellite      = "satellite"       // (SAT)
 )
+
+// networkTypeByCode maps IP2Location usage codes to normalized values.
+var networkTypeByCode = map[string]string{
+	"DCH": TypeDatacenter,
+	"CDN": TypeCDN,
+	"ISP": TypeISP,
+	"MOB": TypeMobile,
+	"RES": TypeResidential,
+	"COM": TypeCommercial,
+	"ORG": TypeOrganization,
+	"EDU": TypeEducation,
+	"GOV": TypeGovernment,
+	"MIL": TypeMilitary,
+	"SES": TypeSearchEngine,
+	"CPN": TypeCorporateProxy,
+	"SAT": TypeSatellite,
+}
+
+// networkTypeByKeyword is the fallback when a provider omits the usage code.
+var networkTypeByKeyword = []struct {
+	keyword string
+	value   string
+}{
+	{"content delivery", TypeCDN},
+	{"data center", TypeDatacenter},
+	{"datacenter", TypeDatacenter},
+	{"web hosting", TypeDatacenter},
+	{"hosting", TypeDatacenter},
+	{"transit", TypeDatacenter},
+	{"search engine", TypeSearchEngine},
+	{"corporate proxy", TypeCorporateProxy},
+	{"satellite", TypeSatellite},
+	{"university", TypeEducation},
+	{"education", TypeEducation},
+	{"college", TypeEducation},
+	{"school", TypeEducation},
+	{"government", TypeGovernment},
+	{"military", TypeMilitary},
+	{"organization", TypeOrganization},
+	{"organisation", TypeOrganization},
+	{"residential", TypeResidential},
+	{"mobile", TypeMobile},
+	{"wireless", TypeMobile},
+	{"commercial", TypeCommercial},
+	{"business", TypeCommercial},
+	{"banking", TypeCommercial},
+	{"fixed line isp", TypeISP},
+	{"isp", TypeISP},
+}
+
+// networkCodeRE extracts the usage code from labels like "(DCH) - Data Center".
+var networkCodeRE = regexp.MustCompile(`\(([A-Za-z]{3})\)`)
+
+// ParseNetworkType normalizes a provider network-type label into one of the
+// Type* constants. Unknown or empty input yields TypeUnknown.
+func ParseNetworkType(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return TypeUnknown
+	}
+	if m := networkCodeRE.FindStringSubmatch(raw); m != nil {
+		if v, ok := networkTypeByCode[strings.ToUpper(m[1])]; ok {
+			return v
+		}
+	}
+	lower := strings.ToLower(raw)
+	for _, entry := range networkTypeByKeyword {
+		if strings.Contains(lower, entry.keyword) {
+			return entry.value
+		}
+	}
+	return TypeUnknown
+}
 
 // Proxy flag tri-state.
 const (
@@ -39,7 +134,9 @@ const (
 
 // Result is the derived intelligence for one address.
 type Result struct {
-	IP                netip.Addr
+	IP netip.Addr
+	// Type is the normalized network type (Type* constants); empty when the
+	// active provider cannot classify the address.
 	Type              string
 	ObservedCountry   string
 	RegisteredCountry string
@@ -58,6 +155,9 @@ type Verdict struct {
 	// proxy/VPN/Tor/anonymizer/hosting address". Nil means unknown.
 	IsProxy *bool
 	Kind    string
+	// NetworkType is the normalized usage classification (Type* constants),
+	// derived from the provider's raw label.
+	NetworkType string
 	// Detail flags, optional.
 	IsVPN        *bool
 	IsTor        *bool
@@ -284,10 +384,10 @@ func (s *Service) Status() Status {
 }
 
 // Classify returns the full profile for an address. Provider failures are
-// non-fatal: the native/broadcast part is still returned and the proxy flag
-// stays unknown. Errors are deliberately not surfaced to callers — probe
-// workers only log at a coarse level — but they are cached to avoid hammering
-// a failing endpoint.
+// non-fatal: the geo fields are still returned and the proxy flag stays
+// unknown. Errors are deliberately not surfaced to callers — probe workers
+// only log at a coarse level — but they are cached to avoid hammering a
+// failing endpoint.
 func (s *Service) Classify(ctx context.Context, ip netip.Addr) Result {
 	res := Result{IP: ip, ObservedAt: s.now()}
 	if !ip.IsValid() {
@@ -298,7 +398,7 @@ func (s *Service) Classify(ctx context.Context, ip netip.Addr) Result {
 	if s != nil && s.geo != nil {
 		observed, registered = s.geo(ip)
 	}
-	res.Type, res.ObservedCountry, res.RegisteredCountry = classify(observed, registered)
+	res.ObservedCountry, res.RegisteredCountry = normalizeCountries(observed, registered)
 
 	st := s.active()
 	if st == nil || st.provider == nil {
@@ -350,6 +450,9 @@ func (st *lookupState) storeCache(ip netip.Addr, res Result, err error, now time
 
 func applyVerdict(res *Result, v Verdict, now time.Time) {
 	res.ObservedAt = now
+	if v.NetworkType != "" {
+		res.Type = v.NetworkType
+	}
 	switch {
 	case v.IsProxy == nil:
 		res.ProxyFlag = ProxyUnknown
@@ -388,15 +491,9 @@ func normalizeKind(kind string, v Verdict) string {
 	}
 }
 
-func classify(observed, registered string) (ipType, observedOut, registeredOut string) {
-	observedOut = strings.ToLower(strings.TrimSpace(observed))
-	registeredOut = strings.ToLower(strings.TrimSpace(registered))
-	switch {
-	case observedOut == "" || registeredOut == "":
-		return TypeUnknown, observedOut, registeredOut
-	case observedOut == registeredOut:
-		return TypeNative, observedOut, registeredOut
-	default:
-		return TypeBroadcast, observedOut, registeredOut
-	}
+// normalizeCountries lowercases and trims the geo country codes. The values
+// are still exposed (region display, filters) even though they no longer
+// drive the network-type classification.
+func normalizeCountries(observed, registered string) (observedOut, registeredOut string) {
+	return strings.ToLower(strings.TrimSpace(observed)), strings.ToLower(strings.TrimSpace(registered))
 }

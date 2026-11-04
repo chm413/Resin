@@ -44,6 +44,7 @@ type ipapiISResponse struct {
 	} `json:"location"`
 	ASN struct {
 		Country string `json:"country"`
+		Type    string `json:"type"`
 	} `json:"asn"`
 	Company struct {
 		Type string `json:"type"`
@@ -69,6 +70,15 @@ func (p *ipapiISProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict, e
 		IsDatacenter: resp.IsDatacenter,
 		IsAbuser:     resp.IsAbuser,
 		Source:       ProviderIPAPIIS,
+	}
+	// ASN type is the coarse RIR classification; company type is more
+	// specific. Prefer the ASN value and fall back to the company one.
+	verdict.NetworkType = ParseNetworkType(resp.ASN.Type)
+	if verdict.NetworkType == "" {
+		verdict.NetworkType = ParseNetworkType(resp.Company.Type)
+	}
+	if verdict.NetworkType == "" && isTrue(resp.IsDatacenter) {
+		verdict.NetworkType = TypeDatacenter
 	}
 	// A VPN exit or Tor node is, operationally, an anonymizing proxy.
 	flagged := isTrue(resp.IsProxy) || isTrue(resp.IsVPN) || isTrue(resp.IsTor)

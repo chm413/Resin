@@ -6,20 +6,22 @@ import (
 	"time"
 )
 
-func TestClassifyIPType(t *testing.T) {
-	cases := []struct {
-		observed, registered string
-		want                 string
-	}{
-		{"HK", "hk", IPTypeNative},
-		{"hk", "US", IPTypeBroadcast},
-		{"", "US", IPTypeUnknown},
-		{"HK", "", IPTypeUnknown},
+func TestIPTypeConstants(t *testing.T) {
+	// Guard the wire values: they are persisted in cache.db and rendered by
+	// the WebUI, so renaming them silently would break both.
+	cases := map[string]string{
+		IPTypeDatacenter:     "datacenter",
+		IPTypeCDN:            "cdn",
+		IPTypeISP:            "isp",
+		IPTypeEducation:      "education",
+		IPTypeGovernment:     "government",
+		IPTypeOrganization:   "organization",
+		IPTypeResidential:    "residential",
+		IPTypeCorporateProxy: "corporate-proxy",
 	}
-	for _, tc := range cases {
-		got, _, _ := ClassifyIPType(tc.observed, tc.registered)
-		if got != tc.want {
-			t.Fatalf("ClassifyIPType(%q,%q): got %q want %q", tc.observed, tc.registered, got, tc.want)
+	for got, want := range cases {
+		if got != want {
+			t.Errorf("IP type constant got %q want %q", got, want)
 		}
 	}
 }
@@ -32,7 +34,7 @@ func TestNodeEntryIPProfile(t *testing.T) {
 	score := 42
 	now := time.Now().Truncate(time.Second)
 	e.SetIPProfile(IPProfile{
-		Type:              IPTypeNative,
+		Type:              IPTypeDatacenter,
 		ObservedCountry:   "hk",
 		RegisteredCountry: "hk",
 		ProxyFlag:         ProxyFlagYes,
@@ -43,7 +45,7 @@ func TestNodeEntryIPProfile(t *testing.T) {
 	})
 
 	got := e.GetIPProfile()
-	if got.IP != ip || got.Type != IPTypeNative || !got.IsProxy() {
+	if got.IP != ip || got.Type != IPTypeDatacenter || !got.IsProxy() {
 		t.Fatalf("unexpected profile: %+v", got)
 	}
 	if got.RiskScore == nil || *got.RiskScore != 42 {

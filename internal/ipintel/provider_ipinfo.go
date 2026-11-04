@@ -58,17 +58,22 @@ func (p *ipinfoProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict, er
 	if err := getJSON(ctx, p.client, buildURL(endpoint, q), &resp); err != nil {
 		return Verdict{}, err
 	}
+	// Company type is available on every plan; privacy detection is not.
+	verdict := Verdict{
+		Source:      ProviderIPInfo,
+		NetworkType: ParseNetworkType(resp.Company.Type),
+	}
 	if resp.Privacy == nil {
 		// Plan does not include privacy detection: unknown, not "clean".
-		return Verdict{Source: ProviderIPInfo}, nil
+		return verdict, nil
 	}
 
 	v := resp.Privacy
-	verdict := Verdict{
-		IsVPN:     boolPtr(v.VPN),
-		IsTor:     boolPtr(v.Tor),
-		IsHosting: boolPtr(v.Hosting),
-		Source:    ProviderIPInfo,
+	verdict.IsVPN = boolPtr(v.VPN)
+	verdict.IsTor = boolPtr(v.Tor)
+	verdict.IsHosting = boolPtr(v.Hosting)
+	if verdict.NetworkType == "" && v.Hosting {
+		verdict.NetworkType = TypeDatacenter
 	}
 	flagged := v.Proxy || v.VPN || v.Tor || v.Relay
 	verdict.IsProxy = boolPtr(flagged)

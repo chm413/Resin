@@ -8,14 +8,26 @@ import (
 
 // IP type classification values.
 //
-// The "native vs broadcast" distinction is a market convention rather than a
-// protocol attribute: an address is considered native when its registered
-// country (MaxMind registered_country / RIR allocation) matches the observed
-// geolocation country, and broadcast when the two disagree.
+// This describes how an address is actually used, as reported by the active
+// reputation provider: data center, CDN, fixed-line ISP, education network and
+// so on. It replaces the older native/broadcast heuristic, which only compared
+// the registered country with the observed one and could not distinguish a
+// hosting provider from a residential line.
 const (
-	IPTypeUnknown   = ""
-	IPTypeNative    = "native"
-	IPTypeBroadcast = "broadcast"
+	IPTypeUnknown        = ""
+	IPTypeDatacenter     = "datacenter"      // (DCH)
+	IPTypeCDN            = "cdn"             // (CDN)
+	IPTypeISP            = "isp"             // (ISP)
+	IPTypeMobile         = "mobile"          // (MOB)
+	IPTypeResidential    = "residential"     // (RES)
+	IPTypeCommercial     = "commercial"      // (COM)
+	IPTypeOrganization   = "organization"    // (ORG)
+	IPTypeEducation      = "education"       // (EDU)
+	IPTypeGovernment     = "government"      // (GOV)
+	IPTypeMilitary       = "military"        // (MIL)
+	IPTypeSearchEngine   = "search-engine"   // (SES)
+	IPTypeCorporateProxy = "corporate-proxy" // (CPN)
+	IPTypeSatellite      = "satellite"       // (SAT)
 )
 
 // ProxyFlag is a tri-state proxy annotation.
@@ -118,7 +130,8 @@ func (e *NodeEntry) ClearIPProfile() {
 	e.ipProfileUpdated.Store(0)
 }
 
-// IPType returns the stored IP type ("native"/"broadcast"/"").
+// IPType returns the stored network type (one of the IPType* constants), or ""
+// when the provider has not classified the address yet.
 func (e *NodeEntry) IPType() string {
 	if e == nil {
 		return ""
@@ -128,21 +141,6 @@ func (e *NodeEntry) IPType() string {
 		return ""
 	}
 	return *ptr
-}
-
-// ClassifyIPType compares observed and registered country.
-// Returns (IPTypeNative|IPTypeBroadcast|IPTypeUnknown, normalizedObserved, normalizedRegistered).
-func ClassifyIPType(observed, registered string) (ipType, observedOut, registeredOut string) {
-	observedOut = strings.ToLower(strings.TrimSpace(observed))
-	registeredOut = strings.ToLower(strings.TrimSpace(registered))
-	switch {
-	case observedOut == "" || registeredOut == "":
-		return IPTypeUnknown, observedOut, registeredOut
-	case observedOut == registeredOut:
-		return IPTypeNative, observedOut, registeredOut
-	default:
-		return IPTypeBroadcast, observedOut, registeredOut
-	}
 }
 
 func stringPtrOrNil(v string) *string {

@@ -11,22 +11,35 @@ import (
 	"time"
 )
 
-func TestClassify(t *testing.T) {
+func TestParseNetworkType(t *testing.T) {
 	cases := []struct {
-		observed, registered string
-		wantType             string
+		raw  string
+		want string
 	}{
-		{"HK", "HK", TypeNative},
-		{"us", "US", TypeNative},
-		{"HK", "US", TypeBroadcast},
-		{"", "US", TypeUnknown},
-		{"US", "", TypeUnknown},
-		{"", "", TypeUnknown},
+		{"(DCH) - Data Center", TypeDatacenter},
+		{"(CDN) - Content Delivery Network", TypeCDN},
+		{"(ISP) - Fixed Line ISP", TypeISP},
+		{"(MOB) - Mobile ISP", TypeMobile},
+		{"(RES) - Residential", TypeResidential},
+		{"(COM) - Commercial", TypeCommercial},
+		{"(ORG) - Organization", TypeOrganization},
+		{"(EDU) - Education", TypeEducation},
+		{"(GOV) - Government", TypeGovernment},
+		{"(MIL) - Military", TypeMilitary},
+		{"(SES) - Search Engine Spider", TypeSearchEngine},
+		{"(CPN) - Corporate Proxy", TypeCorporateProxy},
+		{"(SAT) - Satellite ISP", TypeSatellite},
+		// No usage code: fall back to keywords.
+		{"Data Center/Web Hosting/Transit", TypeDatacenter},
+		{"Content Delivery Network", TypeCDN},
+		{"University/College/School", TypeEducation},
+		// Unknown / empty.
+		{"", TypeUnknown},
+		{"something odd", TypeUnknown},
 	}
 	for _, tc := range cases {
-		got, _, _ := classify(tc.observed, tc.registered)
-		if got != tc.wantType {
-			t.Fatalf("classify(%q,%q): got %q want %q", tc.observed, tc.registered, got, tc.wantType)
+		if got := ParseNetworkType(tc.raw); got != tc.want {
+			t.Errorf("ParseNetworkType(%q): got %q want %q", tc.raw, got, tc.want)
 		}
 	}
 }
@@ -49,8 +62,12 @@ func TestService_LocalOnlyWhenProviderDisabled(t *testing.T) {
 		GeoLookup: func(netip.Addr) (string, string) { return "hk", "us" },
 	})
 	res := svc.Classify(context.Background(), netip.MustParseAddr("203.0.113.9"))
-	if res.Type != TypeBroadcast {
-		t.Fatalf("type: got %q want broadcast", res.Type)
+	// Network type comes from the provider only; without one it stays unknown.
+	if res.Type != TypeUnknown {
+		t.Fatalf("type: got %q want unknown", res.Type)
+	}
+	if res.ObservedCountry != "hk" || res.RegisteredCountry != "us" {
+		t.Fatalf("geo countries: got %q/%q", res.ObservedCountry, res.RegisteredCountry)
 	}
 	if res.ProxyFlag != ProxyUnknown {
 		t.Fatalf("proxy flag: got %d want unknown", res.ProxyFlag)
@@ -63,7 +80,13 @@ func TestService_LocalOnlyWhenProviderDisabled(t *testing.T) {
 func TestService_ProviderVerdictAndCache(t *testing.T) {
 	proxy := true
 	risk := 77
-	fp := &fakeProvider{name: "fake", v: Verdict{IsProxy: &proxy, Kind: "vpn", RiskScore: &risk, Source: "fake"}}
+	fp := &fakeProvider{name: "fake", v: Verdict{
+		IsProxy:     &proxy,
+		Kind:        "vpn",
+		NetworkType: TypeDatacenter,
+		RiskScore:   &risk,
+		Source:      "fake",
+	}}
 	svc := NewService(Config{
 		GeoLookup: func(netip.Addr) (string, string) { return "hk", "hk" },
 		Provider:  fp,
@@ -71,8 +94,8 @@ func TestService_ProviderVerdictAndCache(t *testing.T) {
 	})
 	ip := netip.MustParseAddr("203.0.113.10")
 	res := svc.Classify(context.Background(), ip)
-	if res.Type != TypeNative {
-		t.Fatalf("type: got %q want native", res.Type)
+	if res.Type != TypeDatacenter {
+		t.Fatalf("type: got %q want datacenter", res.Type)
 	}
 	if res.ProxyFlag != ProxyYes || res.ProxyKind != "vpn" || res.ProxySource != "fake" {
 		t.Fatalf("unexpected verdict: %+v", res)
@@ -98,8 +121,9 @@ func TestService_ProviderErrorKeepsProxyUnknown(t *testing.T) {
 	if res.ProxyFlag != ProxyUnknown {
 		t.Fatalf("proxy flag: got %d want unknown", res.ProxyFlag)
 	}
-	if res.Type != TypeNative {
-		t.Fatalf("type should survive provider failure, got %q", res.Type)
+	// A failed lookup yields no network type rather than a guess.
+	if res.Type != TypeUnknown {
+		t.Fatalf("type should stay unknown on provider failure, got %q", res.Type)
 	}
 }
 
@@ -111,7 +135,7 @@ func TestIPAPIISProvider_ParsesFlags(t *testing.T) {
 		if got := r.URL.Query().Get("key"); got != "test-key" {
 			t.Fatalf("key: got %q", got)
 		}
-		_, _ = w.Write([]byte(`{"is_proxy":false,"is_vpn":true,"is_tor":false,"is_datacenter":true,"location":{"country_code":"HK"}}`))
+		_, _ = w.Write([]byte(`{"is_proxy":false,"is_vpn":true,"is_tor":false,"is_datacenter":true,"asn":{"type":"hosting"},"location":{"country_code":"HK"}}`))
 	}))
 	defer srv.Close()
 
@@ -127,11 +151,14 @@ func TestIPAPIISProvider_ParsesFlags(t *testing.T) {
 	if v.Kind != "vpn" {
 		t.Fatalf("kind: got %q want vpn", v.Kind)
 	}
+	if v.NetworkType != TypeDatacenter {
+		t.Fatalf("network type: got %q want %q", v.NetworkType, TypeDatacenter)
+	}
 }
 
 func TestIPInfoProvider_NoPrivacyBlockMeansUnknown(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ip":"203.0.113.13","country":"HK"}`))
+		_, _ = w.Write([]byte(`{"ip":"203.0.113.13","country":"HK","company":{"type":"isp"}}`))
 	}))
 	defer srv.Close()
 
@@ -143,6 +170,11 @@ func TestIPInfoProvider_NoPrivacyBlockMeansUnknown(t *testing.T) {
 	}
 	if v.IsProxy != nil {
 		t.Fatalf("privacy absent should mean unknown, got %+v", v.IsProxy)
+	}
+	// Network type comes from company.type, which is available without the
+	// privacy add-on.
+	if v.NetworkType != TypeISP {
+		t.Fatalf("network type: got %q want %q", v.NetworkType, TypeISP)
 	}
 }
 
@@ -163,6 +195,30 @@ func TestProxyCheckProvider_ParsesVerdict(t *testing.T) {
 	}
 	if v.RiskScore == nil || *v.RiskScore != 82 {
 		t.Fatalf("risk score: %+v", v.RiskScore)
+	}
+	// proxy=yes: the type field describes the proxy kind, not a network type.
+	if v.NetworkType != TypeUnknown {
+		t.Fatalf("network type: got %q want empty for a proxy entry", v.NetworkType)
+	}
+}
+
+func TestProxyCheckProvider_ProxyNoMapsNetworkType(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok","203.0.113.15":{"proxy":"no","type":"Business","risk":0}}`))
+	}))
+	defer srv.Close()
+
+	p := newProxyCheckProvider("k", time.Second)
+	p.endpoint = srv.URL
+	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.15"))
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	if v.IsProxy == nil || *v.IsProxy {
+		t.Fatalf("expected clean verdict: %+v", v.IsProxy)
+	}
+	if v.NetworkType != TypeCommercial {
+		t.Fatalf("network type: got %q want %q", v.NetworkType, TypeCommercial)
 	}
 }
 
@@ -242,8 +298,8 @@ func TestService_SettingsRequiresKeyStaysInactive(t *testing.T) {
 	if res.ProxyFlag != ProxyUnknown {
 		t.Fatalf("proxy flag: got %d want unknown", res.ProxyFlag)
 	}
-	if res.Type != TypeNative {
-		t.Fatalf("type: got %q want native", res.Type)
+	if res.Type != TypeUnknown {
+		t.Fatalf("type: got %q want unknown without a provider", res.Type)
 	}
 	if builds != 0 {
 		t.Fatalf("provider must not be built without a key, builds=%d", builds)
@@ -269,8 +325,8 @@ func TestService_SettingsNoneDisablesProvider(t *testing.T) {
 		},
 	})
 	res := svc.Classify(context.Background(), netip.MustParseAddr("203.0.113.22"))
-	if res.Type != TypeBroadcast {
-		t.Fatalf("type: got %q want broadcast", res.Type)
+	if res.Type != TypeUnknown {
+		t.Fatalf("type: got %q want unknown when the provider is disabled", res.Type)
 	}
 	if builds != 0 {
 		t.Fatalf("provider must not be built for none, builds=%d", builds)

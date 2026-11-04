@@ -46,6 +46,9 @@ func TestParseIPLocationHTML_TorDetected(t *testing.T) {
 	if v.IsDatacenter == nil || !*v.IsDatacenter {
 		t.Fatalf("expected datacenter yes: %+v", v)
 	}
+	if v.NetworkType != TypeDatacenter {
+		t.Fatalf("network type: got %q want %q", v.NetworkType, TypeDatacenter)
+	}
 	if v.Source != ProviderIPLocation {
 		t.Fatalf("source: got %q", v.Source)
 	}
@@ -66,6 +69,9 @@ func TestParseIPLocationHTML_DataCenterIsNotProxy(t *testing.T) {
 	}
 	if v.Kind != "" {
 		t.Fatalf("kind: got %q want empty", v.Kind)
+	}
+	if v.NetworkType != TypeCDN {
+		t.Fatalf("network type: got %q want %q", v.NetworkType, TypeCDN)
 	}
 	if v.RiskScore == nil || *v.RiskScore != 0 {
 		t.Fatalf("risk score: %+v", v.RiskScore)

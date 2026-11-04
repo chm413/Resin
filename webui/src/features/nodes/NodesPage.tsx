@@ -47,6 +47,40 @@ const defaultFilterDraft: NodeFilterDraft = {
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200, 500, 1000, 2000, 5000] as const;
 const EMPTY_PLATFORMS: Platform[] = [];
+
+// Network type reported by the IP intelligence provider (IP2Location usage
+// types surfaced through iplocation.net). Keys must stay in sync with
+// ipintel.Type* in the backend.
+const NETWORK_TYPE_META: Record<
+  string,
+  { label: string; variant: "success" | "warning" | "danger" | "info" | "muted"; hint: string }
+> = {
+  datacenter: {
+    label: "数据中心",
+    variant: "warning",
+    hint: "机房 / 云主机 / 托管 IP（DCH）",
+  },
+  cdn: { label: "CDN", variant: "info", hint: "内容分发网络节点（CDN）" },
+  isp: { label: "家宽 ISP", variant: "success", hint: "固定线路运营商宽带（ISP）" },
+  mobile: { label: "移动网络", variant: "success", hint: "移动运营商网络（MOB）" },
+  residential: { label: "住宅", variant: "success", hint: "住宅宽带（RES）" },
+  commercial: { label: "商业", variant: "muted", hint: "商业用途网络（COM）" },
+  organization: { label: "机构", variant: "muted", hint: "非营利 / 机构网络（ORG）" },
+  education: { label: "教育网", variant: "info", hint: "高校 / 教育网（EDU）" },
+  government: { label: "政府", variant: "info", hint: "政府机构网络（GOV）" },
+  military: { label: "军事", variant: "info", hint: "军事网络（MIL）" },
+  "search-engine": { label: "搜索引擎", variant: "info", hint: "搜索引擎爬虫网段（SES）" },
+  "corporate-proxy": { label: "企业代理", variant: "danger", hint: "企业出口代理（CPN）" },
+  satellite: { label: "卫星", variant: "muted", hint: "卫星接入（SAT）" },
+};
+
+function networkTypeLabel(type: string | undefined, t: (key: string) => string): string {
+  if (!type) {
+    return "-";
+  }
+  const meta = NETWORK_TYPE_META[type];
+  return meta ? t(meta.label) : type;
+}
 const NODE_FILTER_ITEM_STYLE: CSSProperties = {
   flex: "1 1 120px",
   minWidth: "80px",
@@ -591,15 +625,8 @@ export function NodesPage() {
       header: t("IP 类型"),
       cell: (info) => {
         const node = info.row.original;
-        const typeTitle =
-          node.ip_type === "native"
-            ? t("原生 IP：注册国与落地国一致（{{country}}）", { country: node.ip_registered_region || "-" })
-            : node.ip_type === "broadcast"
-              ? t("广播 IP：注册国 {{registered}} 与落地国 {{observed}} 不一致", {
-                  registered: node.ip_registered_region || "-",
-                  observed: node.ip_observed_region || "-",
-                })
-              : t("IP 类型未知（GeoIP 数据缺失）");
+        const meta = node.ip_type ? NETWORK_TYPE_META[node.ip_type] : undefined;
+        const typeTitle = meta ? t(meta.hint) : t("未获取网络类型（需启用 IP 情报数据源）");
         const proxyTitle =
           node.is_proxy === undefined
             ? t("未启用或未获取代理标注")
@@ -612,10 +639,10 @@ export function NodesPage() {
         return (
           <div className="nodes-tag-cell" style={{ gap: 4, flexWrap: "wrap" }}>
             <span title={typeTitle}>
-              {node.ip_type === "native" ? (
-                <Badge variant="success">{t("原生")}</Badge>
-              ) : node.ip_type === "broadcast" ? (
-                <Badge variant="warning">{t("广播")}</Badge>
+              {meta ? (
+                <Badge variant={meta.variant}>{t(meta.label)}</Badge>
+              ) : node.ip_type ? (
+                <Badge variant="muted">{node.ip_type}</Badge>
               ) : (
                 <span className="muted">-</span>
               )}
@@ -1013,13 +1040,9 @@ export function NodesPage() {
                   <div>
                     <span>{t("IP 类型")}</span>
                     <p>
-                      {detailNode.ip_type === "native"
-                        ? t("原生")
-                        : detailNode.ip_type === "broadcast"
-                          ? t("广播")
-                          : "-"}
-                      {detailNode.ip_registered_region
-                        ? ` · ${t("注册国")} ${detailNode.ip_registered_region.toUpperCase()}`
+                      {networkTypeLabel(detailNode.ip_type, t)}
+                      {detailNode.ip_observed_region
+                        ? ` · ${detailNode.ip_observed_region.toUpperCase()}`
                         : ""}
                     </p>
                   </div>

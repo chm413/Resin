@@ -998,7 +998,7 @@ func TestProbeEgress_EnrichesIPProfile(t *testing.T) {
 		IPLookup: func(_ context.Context, ip netip.Addr) node.IPProfile {
 			return node.IPProfile{
 				IP:                ip,
-				Type:              node.IPTypeBroadcast,
+				Type:              node.IPTypeDatacenter,
 				ObservedCountry:   "hk",
 				RegisteredCountry: "us",
 				ProxyFlag:         node.ProxyFlagYes,
@@ -1012,7 +1012,7 @@ func TestProbeEgress_EnrichesIPProfile(t *testing.T) {
 	mgr.probeEgress(hash, entry)
 
 	profile := entry.GetIPProfile()
-	if profile.Type != node.IPTypeBroadcast || !profile.IsProxy() || profile.ProxyKind != "vpn" {
+	if profile.Type != node.IPTypeDatacenter || !profile.IsProxy() || profile.ProxyKind != "vpn" {
 		t.Fatalf("unexpected profile: %+v", profile)
 	}
 	if profile.RegisteredCountry != "us" {

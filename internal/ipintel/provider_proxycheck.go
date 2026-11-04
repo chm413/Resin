@@ -90,6 +90,11 @@ func (p *proxyCheckProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict
 		}
 	case "no":
 		verdict.IsProxy = boolPtr(false)
+		// With proxy=no the type field describes the access class
+		// (Business / Residential / Hosting ...), so it maps onto the network
+		// classification. When proxy=yes the same field holds the proxy kind
+		// (VPN / Tor), which is not a network type.
+		verdict.NetworkType = ParseNetworkType(entry.Type)
 	}
 	return verdict, nil
 }
