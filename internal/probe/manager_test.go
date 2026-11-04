@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"sync"
@@ -972,5 +973,49 @@ func TestParseCloudflareTrace_NoIP(t *testing.T) {
 	_, _, err := ParseCloudflareTrace(body)
 	if err == nil {
 		t.Fatal("expected error when ip field is missing")
+	}
+}
+
+func TestProbeEgress_EnrichesIPProfile(t *testing.T) {
+	pool := topology.NewGlobalNodePool(topology.PoolConfig{
+		MaxLatencyTableEntries: 16,
+		MaxConsecutiveFailures: func() int { return 3 },
+	})
+	hash := node.HashFromRawOptions([]byte(`{"type":"egress-profile"}`))
+	pool.AddNodeFromSub(hash, []byte(`{"type":"egress-profile"}`), "sub1")
+	entry, ok := pool.GetEntry(hash)
+	if !ok {
+		t.Fatal("entry not found")
+	}
+	storeOutbound(entry)
+
+	traceBody := []byte("ip=203.0.113.5\nloc=HK")
+	mgr := NewProbeManager(ProbeConfig{
+		Pool: pool,
+		Fetcher: func(_ node.Hash, _ string) ([]byte, time.Duration, error) {
+			return traceBody, 10 * time.Millisecond, nil
+		},
+		IPLookup: func(_ context.Context, ip netip.Addr) node.IPProfile {
+			return node.IPProfile{
+				IP:                ip,
+				Type:              node.IPTypeBroadcast,
+				ObservedCountry:   "hk",
+				RegisteredCountry: "us",
+				ProxyFlag:         node.ProxyFlagYes,
+				ProxyKind:         "vpn",
+				ProxySource:       "test",
+				ObservedAt:        time.Now(),
+			}
+		},
+	})
+
+	mgr.probeEgress(hash, entry)
+
+	profile := entry.GetIPProfile()
+	if profile.Type != node.IPTypeBroadcast || !profile.IsProxy() || profile.ProxyKind != "vpn" {
+		t.Fatalf("unexpected profile: %+v", profile)
+	}
+	if profile.RegisteredCountry != "us" {
+		t.Fatalf("registered country: got %q want us", profile.RegisteredCountry)
 	}
 }

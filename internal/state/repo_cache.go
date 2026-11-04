@@ -86,6 +86,14 @@ func (r *CacheRepo) BulkUpsertNodesDynamic(nodes []model.NodeDynamic) error {
 				n.LastLatencyProbeAttemptNs,
 				n.LastAuthorityLatencyProbeAttemptNs,
 				n.LastEgressUpdateAttemptNs,
+				n.IPType,
+				n.IPObservedRegion,
+				n.IPRegisteredRegion,
+				n.IPProxyFlag,
+				n.IPProxyKind,
+				n.IPProxySource,
+				n.IPRiskScore,
+				n.IPProfileUpdatedAtNs,
 			)
 			return err
 		},
@@ -109,7 +117,9 @@ func (r *CacheRepo) BulkDeleteNodesDynamic(hashes []string) error {
 func (r *CacheRepo) LoadAllNodesDynamic() ([]model.NodeDynamic, error) {
 	rows, err := r.db.Query(`
 		SELECT hash, failure_count, circuit_open_since, egress_ip, egress_region, egress_updated_at_ns,
-		       last_latency_probe_attempt_ns, last_authority_latency_probe_attempt_ns, last_egress_update_attempt_ns
+		       last_latency_probe_attempt_ns, last_authority_latency_probe_attempt_ns, last_egress_update_attempt_ns,
+		       ip_type, ip_observed_region, ip_registered_region, ip_proxy_flag, ip_proxy_kind,
+		       ip_proxy_source, ip_risk_score, ip_profile_updated_at_ns
 		FROM nodes_dynamic`)
 	if err != nil {
 		return nil, err
@@ -119,6 +129,7 @@ func (r *CacheRepo) LoadAllNodesDynamic() ([]model.NodeDynamic, error) {
 	var result []model.NodeDynamic
 	for rows.Next() {
 		var n model.NodeDynamic
+		var riskScore sql.NullInt64
 		if err := rows.Scan(
 			&n.Hash,
 			&n.FailureCount,
@@ -129,8 +140,20 @@ func (r *CacheRepo) LoadAllNodesDynamic() ([]model.NodeDynamic, error) {
 			&n.LastLatencyProbeAttemptNs,
 			&n.LastAuthorityLatencyProbeAttemptNs,
 			&n.LastEgressUpdateAttemptNs,
+			&n.IPType,
+			&n.IPObservedRegion,
+			&n.IPRegisteredRegion,
+			&n.IPProxyFlag,
+			&n.IPProxyKind,
+			&n.IPProxySource,
+			&riskScore,
+			&n.IPProfileUpdatedAtNs,
 		); err != nil {
 			return nil, err
+		}
+		if riskScore.Valid {
+			v := int(riskScore.Int64)
+			n.IPRiskScore = &v
 		}
 		result = append(result, n)
 	}
@@ -398,6 +421,14 @@ func (r *CacheRepo) FlushTx(ops FlushOps) error {
 				n.LastLatencyProbeAttemptNs,
 				n.LastAuthorityLatencyProbeAttemptNs,
 				n.LastEgressUpdateAttemptNs,
+				n.IPType,
+				n.IPObservedRegion,
+				n.IPRegisteredRegion,
+				n.IPProxyFlag,
+				n.IPProxyKind,
+				n.IPProxySource,
+				n.IPRiskScore,
+				n.IPProfileUpdatedAtNs,
 			)
 			return err
 		}},
@@ -453,9 +484,11 @@ const (
 
 	upsertNodesDynamicSQL = `INSERT INTO nodes_dynamic (
 			hash, failure_count, circuit_open_since, egress_ip, egress_region, egress_updated_at_ns,
-			last_latency_probe_attempt_ns, last_authority_latency_probe_attempt_ns, last_egress_update_attempt_ns
+			last_latency_probe_attempt_ns, last_authority_latency_probe_attempt_ns, last_egress_update_attempt_ns,
+			ip_type, ip_observed_region, ip_registered_region, ip_proxy_flag, ip_proxy_kind,
+			ip_proxy_source, ip_risk_score, ip_profile_updated_at_ns
 		)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(hash) DO UPDATE SET
 			failure_count                          = excluded.failure_count,
 			circuit_open_since                     = excluded.circuit_open_since,
@@ -464,7 +497,15 @@ const (
 			egress_updated_at_ns                   = excluded.egress_updated_at_ns,
 			last_latency_probe_attempt_ns          = excluded.last_latency_probe_attempt_ns,
 			last_authority_latency_probe_attempt_ns = excluded.last_authority_latency_probe_attempt_ns,
-			last_egress_update_attempt_ns          = excluded.last_egress_update_attempt_ns`
+			last_egress_update_attempt_ns          = excluded.last_egress_update_attempt_ns,
+			ip_type                                = excluded.ip_type,
+			ip_observed_region                     = excluded.ip_observed_region,
+			ip_registered_region                   = excluded.ip_registered_region,
+			ip_proxy_flag                          = excluded.ip_proxy_flag,
+			ip_proxy_kind                          = excluded.ip_proxy_kind,
+			ip_proxy_source                        = excluded.ip_proxy_source,
+			ip_risk_score                          = excluded.ip_risk_score,
+			ip_profile_updated_at_ns               = excluded.ip_profile_updated_at_ns`
 
 	upsertNodeLatencySQL = `INSERT INTO node_latency (node_hash, domain, ewma_ns, last_updated_ns)
 		 VALUES (?, ?, ?, ?)

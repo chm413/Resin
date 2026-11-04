@@ -44,6 +44,39 @@ func (m *mockReader) isClosed() bool {
 
 // --- Existing tests ---
 
+// detailReader is a mockReader variant that exposes observed + registered country.
+type detailReader struct {
+	mockReader
+	registered string
+}
+
+func (d *detailReader) LookupDetail(_ netip.Addr) Detail {
+	return Detail{Country: d.country, RegisteredCountry: d.registered}
+}
+
+func TestLookupDetail(t *testing.T) {
+	s := &Service{reader: &detailReader{mockReader: mockReader{country: "hk"}, registered: "us"}}
+	d := s.LookupDetail(netip.MustParseAddr("1.2.3.4"))
+	if d.Country != "hk" || d.RegisteredCountry != "us" {
+		t.Fatalf("unexpected detail: %+v", d)
+	}
+}
+
+func TestLookupDetail_FallbackWithoutDetailSupport(t *testing.T) {
+	s := &Service{reader: &mockReader{country: "jp"}}
+	d := s.LookupDetail(netip.MustParseAddr("1.2.3.4"))
+	if d.Country != "jp" || d.RegisteredCountry != "" {
+		t.Fatalf("unexpected detail: %+v", d)
+	}
+}
+
+func TestLookupDetail_NilReader(t *testing.T) {
+	s := &Service{}
+	if d := s.LookupDetail(netip.MustParseAddr("1.2.3.4")); d != (Detail{}) {
+		t.Fatalf("expected empty detail, got %+v", d)
+	}
+}
+
 func TestGeoIP_Lookup_NilReader(t *testing.T) {
 	s := &Service{}
 	if got := s.Lookup(netip.MustParseAddr("1.2.3.4")); got != "" {

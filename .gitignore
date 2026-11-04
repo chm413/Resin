@@ -9,3 +9,6 @@ start-instance.sh
 .claude/
 .omc/
 .local/
+
+# WorkBuddy project data (memory, session cache)
+.workbuddy/

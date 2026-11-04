@@ -16,6 +16,14 @@ export type NodeSummary = {
   egress_ip?: string;
   reference_latency_ms?: number;
   region?: string;
+  ip_type?: "native" | "broadcast";
+  ip_observed_region?: string;
+  ip_registered_region?: string;
+  is_proxy?: boolean;
+  proxy_kind?: string;
+  proxy_source?: string;
+  risk_score?: number;
+  ip_profile_updated?: string;
   last_egress_update?: string;
   last_latency_probe_attempt?: string;
   last_authority_latency_probe_attempt?: string;
@@ -58,6 +66,14 @@ export type EgressProbeResult = {
   egress_ip: string;
   region?: string;
   latency_ewma_ms: number;
+  ip_type?: "native" | "broadcast";
+  ip_observed_region?: string;
+  ip_registered_region?: string;
+  is_proxy?: boolean;
+  proxy_kind?: string;
+  proxy_source?: string;
+  risk_score?: number;
+  ip_profile_updated?: string;
 };
 
 export type LatencyProbeResult = {

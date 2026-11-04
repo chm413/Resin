@@ -24,8 +24,9 @@ type SubscriptionScheduler struct {
 	cancelDownload context.CancelFunc
 
 	// Fetcher fetches subscription data from a URL.
+	// userAgent is the subscription-level override; empty means "default".
 	// Defaults to downloader.Download; injectable for testing.
-	Fetcher func(url string) ([]byte, error)
+	Fetcher func(url, userAgent string) ([]byte, error)
 
 	// For persistence.
 	onSubUpdated func(sub *subscription.Subscription)
@@ -41,8 +42,8 @@ type SubscriptionScheduler struct {
 type SchedulerConfig struct {
 	SubManager   *SubscriptionManager
 	Pool         *GlobalNodePool
-	Downloader   netutil.Downloader               // shared downloader
-	Fetcher      func(url string) ([]byte, error) // optional, defaults to Downloader.Download
+	Downloader   netutil.Downloader                          // shared downloader
+	Fetcher      func(url, userAgent string) ([]byte, error) // optional, defaults to Downloader
 	OnSubUpdated func(sub *subscription.Subscription)
 	// OnSubReenabledNode is fired after false->true enabled transition.
 	OnSubReenabledNode func(hash node.Hash)
@@ -194,6 +195,7 @@ func (s *SubscriptionScheduler) UpdateSubscription(sub *subscription.Subscriptio
 	attemptStartedNs := time.Now().UnixNano()
 	attemptSeq := sub.NextAttemptSeq()
 	attemptURL := sub.URL()
+	attemptUserAgent := sub.UserAgent()
 	attemptSourceType := sub.SourceType()
 	attemptContent := sub.Content()
 	attemptConfigVersion := sub.ConfigVersion()
@@ -206,7 +208,7 @@ func (s *SubscriptionScheduler) UpdateSubscription(sub *subscription.Subscriptio
 	if attemptSourceType == subscription.SourceTypeLocal {
 		body = []byte(attemptContent)
 	} else {
-		body, err = s.Fetcher(attemptURL)
+		body, err = s.Fetcher(attemptURL, attemptUserAgent)
 		if err != nil {
 			s.handleUpdateFailure(sub, attemptStartedNs, attemptSeq, attemptConfigVersion, "fetch", err)
 			return
@@ -447,6 +449,11 @@ func (s *SubscriptionScheduler) RenameSubscription(sub *subscription.Subscriptio
 	})
 }
 
-func (s *SubscriptionScheduler) fetchViaDownloader(url string) ([]byte, error) {
+func (s *SubscriptionScheduler) fetchViaDownloader(url, userAgent string) ([]byte, error) {
+	if userAgent != "" {
+		if uaDownloader, ok := s.downloader.(netutil.UserAgentDownloader); ok {
+			return uaDownloader.DownloadWithUserAgent(s.downloadCtx, url, userAgent)
+		}
+	}
 	return s.downloader.Download(s.downloadCtx, url)
 }

@@ -601,7 +601,7 @@ Resin 项目中所有的数据库都设计为单写，不会有多进程写入�
 
 #### cache.db
 * nodes_static(hash PK, raw_options_json, created_at_ns)
-* nodes_dynamic(hash PK, failure_count, circuit_open_since, egress_ip, egress_updated_at_ns, last_latency_probe_attempt_ns, last_authority_latency_probe_attempt_ns, last_egress_update_attempt_ns)
+* nodes_dynamic(hash PK, failure_count, circuit_open_since, egress_ip, egress_updated_at_ns, last_latency_probe_attempt_ns, last_authority_latency_probe_attempt_ns, last_egress_update_attempt_ns, ip_type, ip_observed_region, ip_registered_region, ip_proxy_flag, ip_proxy_kind, ip_proxy_source, ip_risk_score, ip_profile_updated_at_ns)
 * node_latency(node_hash, domain, ewma_ns, last_updated_ns, PK(node_hash,domain))。
 * leases(platform_id, account, node_hash, egress_ip, expiry_ns, last_accessed_ns, PK(platform_id,account))。
 * subscription_nodes(subscription_id, node_hash, tags_json, PK(subscription_id,node_hash))
@@ -1380,6 +1380,7 @@ API 阻塞到重建完成为止。
   "source_type": "remote",
   "url": "https://example.com/sub",
   "content": "",
+  "user_agent": "",
   "update_interval": "5m",
   "node_count": 1200,
   "healthy_node_count": 980,
@@ -1396,6 +1397,7 @@ API 阻塞到重建完成为止。
 `healthy_node_count` 规则：节点 `Outbound` 非空且节点未熔断。
 * `source_type=remote`：`url` 非空，`content` 为空字符串。
 * `source_type=local`：`content` 非空，`url` 为空字符串。
+* `user_agent`：仅对 `remote` 生效；为空表示使用全局默认 User-Agent。
 
 #### 列出订阅
 
@@ -1414,6 +1416,7 @@ Body：
   "name": "sub-A",
   "source_type": "remote",
   "url": "https://example.com/sub",
+  "user_agent": "clash.meta",
   "update_interval": "5m",
   "enabled": true,
   "ephemeral": false,
@@ -1432,7 +1435,7 @@ Body：
 字段要求：
 
 * 必填字段：`name`，以及按 `source_type` 决定的源字段（`remote` 需要 `url`，`local` 需要 `content`）。
-* 可选字段：`source_type`、`url`、`content`、`update_interval`、`enabled`、`ephemeral`、`ephemeral_node_evict_delay`
+* 可选字段：`source_type`、`url`、`content`、`user_agent`、`update_interval`、`enabled`、`ephemeral`、`ephemeral_node_evict_delay`
 * 不可传字段：`id`、`node_count`、`healthy_node_count`、`created_at`、`last_checked`、`last_updated`、`last_error`
 * 默认值：`update_interval="5m"`、`enabled=true`、`ephemeral=false`、`ephemeral_node_evict_delay="72h"`
 
@@ -1444,6 +1447,7 @@ Body：
 * `source_type=local`：`content` 必填且 trim 后非空；`url` 不允许传非空值。
 * `update_interval`：合法 Go duration，且 `>=30s`。
 * `ephemeral_node_evict_delay`：合法 Go duration，且 `>=0s`。
+* `user_agent`：长度 `<=512`，不含 CR/LF 等控制字符；`source_type=local` 时不允许传非空值。
 
 错误码映射（最小集）：
 
@@ -1471,7 +1475,7 @@ Body（partial patch 示例）：
 字段要求：
 
 * 必填字段：无
-* 可改字段：`name`、`url`、`content`、`update_interval`、`enabled`、`ephemeral`、`ephemeral_node_evict_delay`
+* 可改字段：`name`、`url`、`content`、`user_agent`、`update_interval`、`enabled`、`ephemeral`、`ephemeral_node_evict_delay`
 * 不可改字段：`id`、`source_type`、`node_count`、`healthy_node_count`、`created_at`、`last_checked`、`last_updated`、`last_error`
 
 关键校验：与“创建订阅”一致。
@@ -1635,6 +1639,14 @@ Body：
   "created_at": "2026-02-10T12:00:00Z",
   "egress_ip": "1.2.3.4",
   "region": "us",
+  "ip_type": "native",
+  "ip_observed_region": "us",
+  "ip_registered_region": "us",
+  "is_proxy": false,
+  "proxy_kind": "",
+  "proxy_source": "ipapiis",
+  "risk_score": 0,
+  "ip_profile_updated": "2026-02-10T12:20:00Z",
   "failure_count": 0,
   "circuit_open_since": null,
   "last_egress_update": "2026-02-10T12:20:00Z",
@@ -2335,6 +2347,10 @@ GeoIP 与订阅的下载都有错误重试的需求。
 * `RESIN_DEFAULT_PLATFORM_ALLOCATION_POLICY`：默认平台分配策略。枚举：`BALANCED|PREFER_LOW_LATENCY|PREFER_IDLE_IP`。默认 `BALANCED`。
 * `RESIN_PROBE_TIMEOUT`：单次探测请求超时。默认 "15s"。
 * `RESIN_RESOURCE_FETCH_TIMEOUT`：资源下载（订阅/GeoIP）单次尝试超时。默认 "30s"。
+* `RESIN_IP_INTEL_PROVIDER`：出口 IP 代理标注的数据源。枚举：`none|ipapiis|ipinfo|proxycheck|iplocation`。默认 `none`（仅本地判定原生/广播，无外部请求）。`iplocation` 为网页抓取实现，无需 Key，默认关闭。
+* `RESIN_IP_INTEL_API_KEY`：上述数据源的 API Key；`none`、`iplocation` 以外的取值必填。
+* `RESIN_IP_INTEL_TIMEOUT`：单次 IP 情报查询超时。默认 "8s"。
+* `RESIN_IP_INTEL_CACHE_TTL`：同一出口 IP 的查询结果缓存时长。默认 "24h"。
 * `RESIN_NODE_DNS_UPSTREAMS`：Resin 托管节点域名解析上游，JSON 字符串数组。默认值为 `["https://doh.pub/dns-query","https://dns.alidns.com/dns-query","tls://223.5.5.5?sni=dns.alidns.com","local"]`；设置后完全按数组顺序作为 failover 链。仅作用于内部 sing-box builder 解析节点域名，不影响订阅下载、GeoIP 下载等其他资源下载路径。
   * 支持：`local`、`udp://host[:port]`、`tcp://host[:port]`、`tls://host[:port]?sni=name`、`quic://host[:port]?sni=name`、`https://host[:port][/path]?sni=name&bootstrap=local`、`h3://host[:port][/path]?sni=name&bootstrap=local`。
   * 默认端口由传输类型决定：UDP/TCP 为 53，DoT/DoQ 为 853，DoH/H3 为 443；DoH/H3 默认路径为 `/dns-query`。

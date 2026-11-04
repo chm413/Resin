@@ -49,6 +49,17 @@ type NodeEntry struct {
 	egressIP         atomic.Pointer[netip.Addr] // nil before first store
 	egressRegion     atomic.Pointer[string]     // lowercase country code from probe trace; nil when unknown
 	LastEgressUpdate atomic.Int64               // unix-nano of last successful egress-IP sample
+
+	// Derived egress-IP intelligence (native/broadcast, proxy annotation).
+	ipType              atomic.Pointer[string]
+	ipObservedCountry   atomic.Pointer[string]
+	ipRegisteredCountry atomic.Pointer[string]
+	ipProxyFlag         atomic.Int32
+	ipProxyKind         atomic.Pointer[string]
+	ipProxySource       atomic.Pointer[string]
+	ipRiskScore         atomic.Pointer[int]
+	ipProfileUpdated    atomic.Int64
+
 	// Probe-attempt timestamps (unix-nano). These are updated regardless of
 	// probe success/failure, and are used by probe schedulers.
 	LastLatencyProbeAttempt          atomic.Int64

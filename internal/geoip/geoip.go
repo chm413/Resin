@@ -28,6 +28,24 @@ type GeoReader interface {
 	Close() error
 }
 
+// Detail holds a richer lookup result used by IP-type classification.
+//
+// Country is the observed/geolocated country (falling back to the registered
+// country when the database has no observation). RegisteredCountry is the
+// country in which the ISP registered the network — the MaxMind
+// `registered_country` field. Comparing the two is the standard
+// native-vs-broadcast heuristic.
+type Detail struct {
+	Country           string
+	RegisteredCountry string
+}
+
+// DetailReader is an optional capability implemented by readers that can
+// expose both observed and registered country.
+type DetailReader interface {
+	LookupDetail(ip netip.Addr) Detail
+}
+
 // OpenFunc opens a GeoIP database file and returns a GeoReader.
 type OpenFunc func(path string) (GeoReader, error)
 
@@ -55,21 +73,25 @@ type mmdbCountryRecord struct {
 }
 
 func (m *mmdbReader) Lookup(ip netip.Addr) string {
+	d := m.LookupDetail(ip)
+	return d.Country
+}
+
+func (m *mmdbReader) LookupDetail(ip netip.Addr) Detail {
 	if m == nil || m.reader == nil || !ip.IsValid() {
-		return ""
+		return Detail{}
 	}
 	ip = ip.Unmap()
 	var record mmdbCountryRecord
 	if err := m.reader.Lookup(net.IP(ip.AsSlice()), &record); err != nil {
-		return ""
+		return Detail{}
 	}
-	if record.Country.ISOCode != "" {
-		return strings.ToLower(record.Country.ISOCode)
+	observed := strings.ToLower(record.Country.ISOCode)
+	registered := strings.ToLower(record.RegisteredCountry.ISOCode)
+	if observed == "" {
+		observed = registered
 	}
-	if record.RegisteredCountry.ISOCode != "" {
-		return strings.ToLower(record.RegisteredCountry.ISOCode)
-	}
-	return ""
+	return Detail{Country: observed, RegisteredCountry: registered}
 }
 
 func (m *mmdbReader) Close() error {
@@ -261,6 +283,20 @@ func (s *Service) Lookup(ip netip.Addr) string {
 		return ""
 	}
 	return s.reader.Lookup(ip)
+}
+
+// LookupDetail returns observed + registered country when the underlying
+// reader supports it. Readers without detail support fall back to Lookup.
+func (s *Service) LookupDetail(ip netip.Addr) Detail {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.reader == nil {
+		return Detail{}
+	}
+	if dr, ok := s.reader.(DetailReader); ok {
+		return dr.LookupDetail(ip)
+	}
+	return Detail{Country: s.reader.Lookup(ip)}
 }
 
 // releaseAsset represents a GitHub release asset.

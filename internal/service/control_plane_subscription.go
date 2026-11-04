@@ -27,6 +27,7 @@ type SubscriptionResponse struct {
 	SourceType              string `json:"source_type"`
 	URL                     string `json:"url"`
 	Content                 string `json:"content"`
+	UserAgent               string `json:"user_agent"`
 	UpdateInterval          string `json:"update_interval"`
 	NodeCount               int    `json:"node_count"`
 	HealthyNodeCount        int    `json:"healthy_node_count"`
@@ -69,6 +70,7 @@ func (s *ControlPlaneService) subToResponse(sub *subscription.Subscription) Subs
 		SourceType:              sub.SourceType(),
 		URL:                     sub.URL(),
 		Content:                 sub.Content(),
+		UserAgent:               sub.UserAgent(),
 		UpdateInterval:          time.Duration(sub.UpdateIntervalNs()).String(),
 		NodeCount:               nodeCount,
 		HealthyNodeCount:        healthyNodeCount,
@@ -120,6 +122,7 @@ type CreateSubscriptionRequest struct {
 	SourceType              *string `json:"source_type"`
 	URL                     *string `json:"url"`
 	Content                 *string `json:"content"`
+	UserAgent               *string `json:"user_agent"`
 	UpdateInterval          *string `json:"update_interval"`
 	Enabled                 *bool   `json:"enabled"`
 	Ephemeral               *bool   `json:"ephemeral"`
@@ -129,6 +132,27 @@ type CreateSubscriptionRequest struct {
 
 const minSubscriptionUpdateInterval = 30 * time.Second
 const defaultSubscriptionEphemeralNodeEvictDelay = 72 * time.Hour
+
+// maxSubscriptionUserAgentLen bounds the stored User-Agent to a sane size.
+const maxSubscriptionUserAgentLen = 512
+
+// normalizeSubscriptionUserAgent validates and normalizes a User-Agent value.
+// Rejects control characters to prevent header injection.
+func normalizeSubscriptionUserAgent(raw string) (string, *ServiceError) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "", nil
+	}
+	if len(value) > maxSubscriptionUserAgentLen {
+		return "", invalidArg(fmt.Sprintf("user_agent: must be <= %d characters", maxSubscriptionUserAgentLen))
+	}
+	for _, r := range value {
+		if r == '\r' || r == '\n' || r == 0 {
+			return "", invalidArg("user_agent: must not contain control characters")
+		}
+	}
+	return value, nil
+}
 
 func parseSubscriptionSourceType(raw *string) (string, *ServiceError) {
 	if raw == nil {
@@ -157,6 +181,14 @@ func (s *ControlPlaneService) CreateSubscription(req CreateSubscriptionRequest) 
 
 	subURL := ""
 	content := ""
+	userAgent := ""
+	if req.UserAgent != nil {
+		ua, verr := normalizeSubscriptionUserAgent(*req.UserAgent)
+		if verr != nil {
+			return nil, verr
+		}
+		userAgent = ua
+	}
 	switch sourceType {
 	case subscription.SourceTypeRemote:
 		if req.URL == nil || strings.TrimSpace(*req.URL) == "" {
@@ -170,6 +202,9 @@ func (s *ControlPlaneService) CreateSubscription(req CreateSubscriptionRequest) 
 			return nil, invalidArg("content is not allowed for remote subscription")
 		}
 	case subscription.SourceTypeLocal:
+		if userAgent != "" {
+			return nil, invalidArg("user_agent: field is not allowed for local subscription")
+		}
 		if req.Content == nil || strings.TrimSpace(*req.Content) == "" {
 			return nil, invalidArg("content is required for local subscription")
 		}
@@ -226,6 +261,7 @@ func (s *ControlPlaneService) CreateSubscription(req CreateSubscriptionRequest) 
 		SourceType:                sourceType,
 		URL:                       subURL,
 		Content:                   content,
+		UserAgent:                 userAgent,
 		UpdateIntervalNs:          int64(updateInterval),
 		Enabled:                   enabled,
 		Ephemeral:                 ephemeral,
@@ -242,6 +278,7 @@ func (s *ControlPlaneService) CreateSubscription(req CreateSubscriptionRequest) 
 	sub.SetFetchConfig(subURL, int64(updateInterval))
 	sub.SetSourceType(sourceType)
 	sub.SetContent(content)
+	sub.SetUserAgent(userAgent)
 	sub.SetIncrementalAliveNodes(incrementalAliveNodes)
 	sub.SetEphemeralNodeEvictDelayNs(int64(ephemeralNodeEvictDelay))
 	sub.CreatedAtNs = now
@@ -276,6 +313,7 @@ func (s *ControlPlaneService) UpdateSubscription(id string, patchJSON json.RawMe
 	enabledChanged := false
 	urlChanged := false
 	contentChanged := false
+	userAgentChanged := false
 	sourceType := sub.SourceType()
 
 	newName := sub.Name()
@@ -318,6 +356,23 @@ func (s *ControlPlaneService) UpdateSubscription(id string, patchJSON json.RawMe
 		if newContent != sub.Content() {
 			contentChanged = true
 		}
+	}
+
+	newUserAgent := sub.UserAgent()
+	if uaStr, ok, err := patch.optionalString("user_agent"); err != nil {
+		return nil, err
+	} else if ok {
+		if sourceType != subscription.SourceTypeRemote {
+			return nil, invalidArg("user_agent: field is not allowed for local subscription")
+		}
+		ua, verr := normalizeSubscriptionUserAgent(uaStr)
+		if verr != nil {
+			return nil, verr
+		}
+		if ua != sub.UserAgent() {
+			userAgentChanged = true
+		}
+		newUserAgent = ua
 	}
 
 	newInterval := sub.UpdateIntervalNs()
@@ -371,6 +426,7 @@ func (s *ControlPlaneService) UpdateSubscription(id string, patchJSON json.RawMe
 		SourceType:                sourceType,
 		URL:                       newURL,
 		Content:                   newContent,
+		UserAgent:                 newUserAgent,
 		UpdateIntervalNs:          newInterval,
 		Enabled:                   newEnabled,
 		Ephemeral:                 newEphemeral,
@@ -386,6 +442,7 @@ func (s *ControlPlaneService) UpdateSubscription(id string, patchJSON json.RawMe
 	// Apply side-effects via scheduler.
 	sub.SetFetchConfig(newURL, newInterval)
 	sub.SetContent(newContent)
+	sub.SetUserAgent(newUserAgent)
 	sub.SetEphemeral(newEphemeral)
 	sub.SetIncrementalAliveNodes(newIncrementalAliveNodes)
 	sub.SetEphemeralNodeEvictDelayNs(newEphemeralNodeEvictDelay)
@@ -397,7 +454,7 @@ func (s *ControlPlaneService) UpdateSubscription(id string, patchJSON json.RawMe
 	if enabledChanged {
 		s.Scheduler.SetSubscriptionEnabled(sub, newEnabled)
 	}
-	if urlChanged || contentChanged {
+	if urlChanged || contentChanged || userAgentChanged {
 		go s.Scheduler.UpdateSubscription(sub)
 	}
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
-import { AlertTriangle, Eraser, Globe, RefreshCw, Sparkles, X, Zap } from "lucide-react";
+import { AlertTriangle, Eraser, ExternalLink, Globe, RefreshCw, Sparkles, X, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useLocation } from "react-router-dom";
 import { Badge } from "../../components/ui/Badge";
@@ -258,6 +258,16 @@ function regionToFlag(region: string | undefined): string {
   const flag = String.fromCodePoint(...[...code].map((c) => c.charCodeAt(0) + 127397));
   const name = getRegionName(code);
   return name ? `${flag} ${code} (${name})` : `${flag} ${code}`;
+}
+
+const IP_LOCATION_LOOKUP_BASE = "https://www.iplocation.net/ip-lookup?query=";
+
+function ipLocationLookupURL(ip: string | undefined): string | null {
+  const value = ip?.trim();
+  if (!value) {
+    return null;
+  }
+  return `${IP_LOCATION_LOOKUP_BASE}${encodeURIComponent(value)}`;
 }
 
 export function NodesPage() {
@@ -555,10 +565,70 @@ export function NodesPage() {
     col.accessor("egress_ip", {
       header: t("出口 IP"),
       cell: (info) => {
-        const val = info.getValue() || "-";
+        const ip = info.getValue() || "";
+        if (!ip) {
+          return "-";
+        }
+        const href = ipLocationLookupURL(ip);
         return (
-          <div style={{ maxWidth: "100px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={val}>
-            {val}
+          <div style={{ maxWidth: "120px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={ip}>
+            <a
+              href={href ?? undefined}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: "var(--primary)", display: "inline-flex", alignItems: "center", gap: 4 }}
+              title={t("在 iplocation.net 查看该 IP 详情（新标签页）")}
+            >
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{ip}</span>
+              <ExternalLink size={12} aria-hidden="true" />
+            </a>
+          </div>
+        );
+      },
+    }),
+    col.display({
+      id: "ip_type",
+      header: t("IP 类型"),
+      cell: (info) => {
+        const node = info.row.original;
+        const typeTitle =
+          node.ip_type === "native"
+            ? t("原生 IP：注册国与落地国一致（{{country}}）", { country: node.ip_registered_region || "-" })
+            : node.ip_type === "broadcast"
+              ? t("广播 IP：注册国 {{registered}} 与落地国 {{observed}} 不一致", {
+                  registered: node.ip_registered_region || "-",
+                  observed: node.ip_observed_region || "-",
+                })
+              : t("IP 类型未知（GeoIP 数据缺失）");
+        const proxyTitle =
+          node.is_proxy === undefined
+            ? t("未启用或未获取代理标注")
+            : node.is_proxy
+              ? t("已标注为代理 IP（{{kind}}，来源 {{source}}）", {
+                  kind: node.proxy_kind || "-",
+                  source: node.proxy_source || "-",
+                })
+              : t("未被标注为代理 IP（来源 {{source}}）", { source: node.proxy_source || "-" });
+        return (
+          <div className="nodes-tag-cell" style={{ gap: 4, flexWrap: "wrap" }}>
+            <span title={typeTitle}>
+              {node.ip_type === "native" ? (
+                <Badge variant="success">{t("原生")}</Badge>
+              ) : node.ip_type === "broadcast" ? (
+                <Badge variant="warning">{t("广播")}</Badge>
+              ) : (
+                <span className="muted">-</span>
+              )}
+            </span>
+            {node.is_proxy === undefined ? null : (
+              <span title={proxyTitle}>
+                {node.is_proxy ? (
+                  <Badge variant="danger">{t("代理")}</Badge>
+                ) : (
+                  <Badge variant="muted">{t("干净")}</Badge>
+                )}
+              </span>
+            )}
           </div>
         );
       },
@@ -920,6 +990,49 @@ export function NodesPage() {
                     <span>{t("出口 / 区域")}</span>
                     <p>
                       {detailNode.egress_ip || "-"} / {regionToFlag(detailNode.region)}
+                    </p>
+                    {ipLocationLookupURL(detailNode.egress_ip) ? (
+                      <a
+                        href={ipLocationLookupURL(detailNode.egress_ip) ?? undefined}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          color: "var(--primary)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          marginTop: 4,
+                          fontSize: 12,
+                        }}
+                      >
+                        {t("在 iplocation.net 查看详情")}
+                        <ExternalLink size={12} aria-hidden="true" />
+                      </a>
+                    ) : null}
+                  </div>
+                  <div>
+                    <span>{t("IP 类型")}</span>
+                    <p>
+                      {detailNode.ip_type === "native"
+                        ? t("原生")
+                        : detailNode.ip_type === "broadcast"
+                          ? t("广播")
+                          : "-"}
+                      {detailNode.ip_registered_region
+                        ? ` · ${t("注册国")} ${detailNode.ip_registered_region.toUpperCase()}`
+                        : ""}
+                    </p>
+                  </div>
+                  <div>
+                    <span>{t("代理标注")}</span>
+                    <p>
+                      {detailNode.is_proxy === undefined
+                        ? t("未获取")
+                        : detailNode.is_proxy
+                          ? t("是（{{kind}}）", { kind: detailNode.proxy_kind || "proxy" })
+                          : t("否")}
+                      {detailNode.proxy_source ? ` · ${detailNode.proxy_source}` : ""}
+                      {detailNode.risk_score !== undefined ? ` · ${t("风险分")} ${detailNode.risk_score}` : ""}
                     </p>
                   </div>
                   <div>

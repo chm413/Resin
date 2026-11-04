@@ -19,12 +19,15 @@ type Platform struct {
 }
 
 // Subscription represents a node subscription source.
+// UserAgent optionally overrides the HTTP User-Agent used for remote pulls;
+// empty means "use the global default".
 type Subscription struct {
 	ID                        string `json:"id"`
 	Name                      string `json:"name"`
 	SourceType                string `json:"source_type"`
 	URL                       string `json:"url"`
 	Content                   string `json:"content"`
+	UserAgent                 string `json:"user_agent"`
 	UpdateIntervalNs          int64  `json:"update_interval_ns"`
 	Enabled                   bool   `json:"enabled"`
 	Ephemeral                 bool   `json:"ephemeral"`
@@ -65,6 +68,8 @@ type NodeStatic struct {
 }
 
 // NodeDynamic holds the mutable runtime state of a node.
+// The IP* fields hold derived egress-IP intelligence (native/broadcast and
+// optional proxy reputation).
 type NodeDynamic struct {
 	Hash                               string `json:"hash"`
 	FailureCount                       int    `json:"failure_count"`
@@ -72,6 +77,14 @@ type NodeDynamic struct {
 	EgressIP                           string `json:"egress_ip"`
 	EgressRegion                       string `json:"egress_region"`
 	EgressUpdatedAtNs                  int64  `json:"egress_updated_at_ns"`
+	IPType                             string `json:"ip_type"`
+	IPObservedRegion                   string `json:"ip_observed_region"`
+	IPRegisteredRegion                 string `json:"ip_registered_region"`
+	IPProxyFlag                        int32  `json:"ip_proxy_flag"`
+	IPProxyKind                        string `json:"ip_proxy_kind"`
+	IPProxySource                      string `json:"ip_proxy_source"`
+	IPRiskScore                        *int   `json:"ip_risk_score,omitempty"`
+	IPProfileUpdatedAtNs               int64  `json:"ip_profile_updated_at_ns"`
 	LastLatencyProbeAttemptNs          int64  `json:"last_latency_probe_attempt_ns"`
 	LastAuthorityLatencyProbeAttemptNs int64  `json:"last_authority_latency_probe_attempt_ns"`
 	LastEgressUpdateAttemptNs          int64  `json:"last_egress_update_attempt_ns"`

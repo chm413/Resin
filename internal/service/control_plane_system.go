@@ -107,6 +107,7 @@ var subscriptionPatchAllowedFields = map[string]bool{
 	"name":                       true,
 	"url":                        true,
 	"content":                    true,
+	"user_agent":                 true,
 	"update_interval":            true,
 	"enabled":                    true,
 	"ephemeral":                  true,

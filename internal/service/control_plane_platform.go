@@ -599,6 +599,14 @@ type NodeSummary struct {
 	FailureCount                     int       `json:"failure_count"`
 	EgressIP                         string    `json:"egress_ip,omitempty"`
 	Region                           string    `json:"region,omitempty"`
+	IPType                           string    `json:"ip_type,omitempty"`
+	IPObservedRegion                 string    `json:"ip_observed_region,omitempty"`
+	IPRegisteredRegion               string    `json:"ip_registered_region,omitempty"`
+	IsProxy                          *bool     `json:"is_proxy,omitempty"`
+	ProxyKind                        string    `json:"proxy_kind,omitempty"`
+	ProxySource                      string    `json:"proxy_source,omitempty"`
+	RiskScore                        *int      `json:"risk_score,omitempty"`
+	IPProfileUpdated                 string    `json:"ip_profile_updated,omitempty"`
 	LastEgressUpdate                 string    `json:"last_egress_update,omitempty"`
 	LastLatencyProbeAttempt          string    `json:"last_latency_probe_attempt,omitempty"`
 	LastAuthorityLatencyProbeAttempt string    `json:"last_authority_latency_probe_attempt,omitempty"`
@@ -647,6 +655,21 @@ func (s *ControlPlaneService) nodeEntryToSummary(h node.Hash, entry *node.NodeEn
 		if s.GeoIP != nil {
 			ns.Region = entry.GetRegion(s.GeoIP.Lookup)
 		}
+	}
+
+	profile := entry.GetIPProfile()
+	ns.IPType = profile.Type
+	ns.IPObservedRegion = profile.ObservedCountry
+	ns.IPRegisteredRegion = profile.RegisteredCountry
+	ns.ProxyKind = profile.ProxyKind
+	ns.ProxySource = profile.ProxySource
+	ns.RiskScore = profile.RiskScore
+	if profile.ProxyFlag != node.ProxyFlagUnknown {
+		isProxy := profile.ProxyFlag == node.ProxyFlagYes
+		ns.IsProxy = &isProxy
+	}
+	if !profile.ObservedAt.IsZero() {
+		ns.IPProfileUpdated = profile.ObservedAt.UTC().Format(time.RFC3339Nano)
 	}
 
 	if leu := entry.LastEgressUpdate.Load(); leu > 0 {

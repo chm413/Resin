@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Resinat/Resin/internal/ipintel"
 	"github.com/Resinat/Resin/internal/platform"
 	"github.com/robfig/cron/v3"
 )
@@ -45,6 +47,12 @@ type EnvConfig struct {
 	ProxyTransportMaxIdleConnsPerHost               int
 	ProxyTransportIdleConnTimeout                   time.Duration
 	ProxyBypassRules                                []string
+
+	// Egress IP intelligence (native/broadcast + optional proxy reputation).
+	IPIntelProvider string
+	IPIntelAPIKey   string
+	IPIntelTimeout  time.Duration
+	IPIntelCacheTTL time.Duration
 
 	// Request log
 	RequestLogQueueSize           int
@@ -126,6 +134,12 @@ func LoadEnvConfig() (*EnvConfig, error) {
 	cfg.ProxyTransportMaxIdleConnsPerHost = envInt("RESIN_PROXY_TRANSPORT_MAX_IDLE_CONNS_PER_HOST", 64, &errs)
 	cfg.ProxyTransportIdleConnTimeout = envDuration("RESIN_PROXY_TRANSPORT_IDLE_CONN_TIMEOUT", 90*time.Second, &errs)
 	cfg.ProxyBypassRules = envDelimitedStringSlice("RESIN_PROXY_BYPASS", []string{})
+
+	// --- Egress IP intelligence ---
+	cfg.IPIntelProvider = strings.ToLower(strings.TrimSpace(envStr("RESIN_IP_INTEL_PROVIDER", "none")))
+	cfg.IPIntelAPIKey = strings.TrimSpace(envStr("RESIN_IP_INTEL_API_KEY", ""))
+	cfg.IPIntelTimeout = envDuration("RESIN_IP_INTEL_TIMEOUT", 8*time.Second, &errs)
+	cfg.IPIntelCacheTTL = envDuration("RESIN_IP_INTEL_CACHE_TTL", 24*time.Hour, &errs)
 
 	// --- Request log ---
 	cfg.RequestLogQueueSize = envInt("RESIN_REQUEST_LOG_QUEUE_SIZE", 8192, &errs)
@@ -283,6 +297,25 @@ func LoadEnvConfig() (*EnvConfig, error) {
 			errs,
 			"RESIN_PROXY_TRANSPORT_MAX_IDLE_CONNS_PER_HOST must be less than or equal to RESIN_PROXY_TRANSPORT_MAX_IDLE_CONNS",
 		)
+	}
+	if !slices.Contains(ipintel.SupportedProviders, cfg.IPIntelProvider) {
+		errs = append(errs, fmt.Sprintf(
+			"RESIN_IP_INTEL_PROVIDER: invalid value %q (allowed: %s)",
+			cfg.IPIntelProvider,
+			strings.Join(ipintel.SupportedProviders, ", "),
+		))
+	}
+	if cfg.IPIntelTimeout <= 0 {
+		errs = append(errs, "RESIN_IP_INTEL_TIMEOUT must be positive")
+	}
+	if cfg.IPIntelCacheTTL <= 0 {
+		errs = append(errs, "RESIN_IP_INTEL_CACHE_TTL must be positive")
+	}
+	if ipintel.RequiresAPIKey(cfg.IPIntelProvider) && cfg.IPIntelAPIKey == "" {
+		errs = append(errs, fmt.Sprintf(
+			"RESIN_IP_INTEL_API_KEY must be set when RESIN_IP_INTEL_PROVIDER=%s",
+			cfg.IPIntelProvider,
+		))
 	}
 	validatePositive("RESIN_REQUEST_LOG_QUEUE_SIZE", cfg.RequestLogQueueSize, &errs)
 	validatePositive("RESIN_REQUEST_LOG_QUEUE_FLUSH_BATCH_SIZE", cfg.RequestLogQueueFlushBatchSize, &errs)

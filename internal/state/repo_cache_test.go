@@ -79,6 +79,7 @@ func TestCacheRepo_NodesStatic_BulkDelete(t *testing.T) {
 func TestCacheRepo_NodesDynamic_BulkUpsertAndLoad(t *testing.T) {
 	repo := newTestCacheRepo(t)
 
+	risk := 77
 	nodes := []model.NodeDynamic{
 		{
 			Hash:                               "aaa",
@@ -87,6 +88,14 @@ func TestCacheRepo_NodesDynamic_BulkUpsertAndLoad(t *testing.T) {
 			EgressIP:                           "1.2.3.4",
 			EgressRegion:                       "us",
 			EgressUpdatedAtNs:                  500,
+			IPType:                             "broadcast",
+			IPObservedRegion:                   "us",
+			IPRegisteredRegion:                 "hk",
+			IPProxyFlag:                        1,
+			IPProxyKind:                        "vpn",
+			IPProxySource:                      "test",
+			IPRiskScore:                        &risk,
+			IPProfileUpdatedAtNs:               600,
 			LastLatencyProbeAttemptNs:          700,
 			LastAuthorityLatencyProbeAttemptNs: 800,
 			LastEgressUpdateAttemptNs:          900,
@@ -110,6 +119,15 @@ func TestCacheRepo_NodesDynamic_BulkUpsertAndLoad(t *testing.T) {
 		loaded[0].LastAuthorityLatencyProbeAttemptNs != 800 ||
 		loaded[0].LastEgressUpdateAttemptNs != 900 {
 		t.Fatalf("unexpected probe attempt fields: %+v", loaded[0])
+	}
+	if loaded[0].IPType != "broadcast" || loaded[0].IPObservedRegion != "us" ||
+		loaded[0].IPRegisteredRegion != "hk" || loaded[0].IPProxyFlag != 1 ||
+		loaded[0].IPProxyKind != "vpn" || loaded[0].IPProxySource != "test" ||
+		loaded[0].IPProfileUpdatedAtNs != 600 {
+		t.Fatalf("unexpected IP profile fields: %+v", loaded[0])
+	}
+	if loaded[0].IPRiskScore == nil || *loaded[0].IPRiskScore != 77 {
+		t.Fatalf("ip_risk_score: got %+v want 77", loaded[0].IPRiskScore)
 	}
 
 	// Update.

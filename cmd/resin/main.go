@@ -16,6 +16,7 @@ import (
 
 	"github.com/Resinat/Resin/internal/config"
 	"github.com/Resinat/Resin/internal/geoip"
+	"github.com/Resinat/Resin/internal/ipintel"
 	"github.com/Resinat/Resin/internal/metrics"
 	"github.com/Resinat/Resin/internal/model"
 	"github.com/Resinat/Resin/internal/netutil"
@@ -247,6 +248,24 @@ func newTopologyRuntime(
 	}
 	outboundMgr := outbound.NewOutboundManager(pool, singboxBuilder)
 
+	ipProvider, err := ipintel.NewProvider(envCfg.IPIntelProvider, envCfg.IPIntelAPIKey, envCfg.IPIntelTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("ip intelligence provider: %w", err)
+	}
+	ipIntelSvc := ipintel.NewService(ipintel.Config{
+		GeoLookup: func(ip netip.Addr) (string, string) {
+			d := geoSvc.LookupDetail(ip)
+			return d.Country, d.RegisteredCountry
+		},
+		Provider: ipProvider,
+		CacheTTL: envCfg.IPIntelCacheTTL,
+	})
+	if ipProvider != nil {
+		log.Printf("IP intelligence: provider %s enabled (cache TTL %s)", ipProvider.Name(), envCfg.IPIntelCacheTTL)
+	} else {
+		log.Println("IP intelligence: reputation provider disabled, native/broadcast only")
+	}
+
 	probeMgr := probe.NewProbeManager(probe.ProbeConfig{
 		Pool:        pool,
 		Concurrency: envCfg.ProbeConcurrency,
@@ -272,6 +291,20 @@ func newTopologyRuntime(
 		},
 		MaxEgressTestInterval: func() time.Duration {
 			return time.Duration(runtimeConfigSnapshot(runtimeCfg).MaxEgressTestInterval)
+		},
+		IPLookup: func(ctx context.Context, ip netip.Addr) node.IPProfile {
+			r := ipIntelSvc.Classify(ctx, ip)
+			return node.IPProfile{
+				IP:                r.IP,
+				Type:              r.Type,
+				ObservedCountry:   r.ObservedCountry,
+				RegisteredCountry: r.RegisteredCountry,
+				ProxyFlag:         r.ProxyFlag,
+				ProxyKind:         r.ProxyKind,
+				ProxySource:       r.ProxySource,
+				RiskScore:         r.RiskScore,
+				ObservedAt:        r.ObservedAt,
+			}
 		},
 		MaxLatencyTestInterval: func() time.Duration {
 			return time.Duration(runtimeConfigSnapshot(runtimeCfg).MaxLatencyTestInterval)
@@ -363,6 +396,7 @@ func bootstrapTopology(
 		sub.SetFetchConfig(ms.URL, ms.UpdateIntervalNs)
 		sub.SetSourceType(ms.SourceType)
 		sub.SetContent(ms.Content)
+		sub.SetUserAgent(ms.UserAgent)
 		sub.SetIncrementalAliveNodes(ms.IncrementalAliveNodes)
 		sub.SetEphemeralNodeEvictDelayNs(ms.EphemeralNodeEvictDelayNs)
 		sub.CreatedAtNs = ms.CreatedAtNs
@@ -500,6 +534,11 @@ func newFlushReaders(
 			if egressIP.IsValid() {
 				egressStr = egressIP.String()
 			}
+			profile := entry.GetIPProfile()
+			var profileUpdatedNs int64
+			if !profile.ObservedAt.IsZero() {
+				profileUpdatedNs = profile.ObservedAt.UnixNano()
+			}
 			return &model.NodeDynamic{
 				Hash:                               hash,
 				FailureCount:                       int(entry.FailureCount.Load()),
@@ -510,6 +549,14 @@ func newFlushReaders(
 				LastLatencyProbeAttemptNs:          entry.LastLatencyProbeAttempt.Load(),
 				LastAuthorityLatencyProbeAttemptNs: entry.LastAuthorityLatencyProbeAttempt.Load(),
 				LastEgressUpdateAttemptNs:          entry.LastEgressUpdateAttempt.Load(),
+				IPType:                             profile.Type,
+				IPObservedRegion:                   profile.ObservedCountry,
+				IPRegisteredRegion:                 profile.RegisteredCountry,
+				IPProxyFlag:                        profile.ProxyFlag,
+				IPProxyKind:                        profile.ProxyKind,
+				IPProxySource:                      profile.ProxySource,
+				IPRiskScore:                        profile.RiskScore,
+				IPProfileUpdatedAtNs:               profileUpdatedNs,
 			}
 		},
 		ReadNodeLatency: func(key model.NodeLatencyKey) *model.NodeLatency {
@@ -847,6 +894,18 @@ func restoreBootstrapNodeDynamics(
 		}
 		entry.SetEgressRegion(nd.EgressRegion)
 		entry.LastEgressUpdate.Store(nd.EgressUpdatedAtNs)
+		if nd.IPProfileUpdatedAtNs > 0 {
+			entry.SetIPProfile(node.IPProfile{
+				Type:              nd.IPType,
+				ObservedCountry:   nd.IPObservedRegion,
+				RegisteredCountry: nd.IPRegisteredRegion,
+				ProxyFlag:         nd.IPProxyFlag,
+				ProxyKind:         nd.IPProxyKind,
+				ProxySource:       nd.IPProxySource,
+				RiskScore:         nd.IPRiskScore,
+				ObservedAt:        time.Unix(0, nd.IPProfileUpdatedAtNs),
+			})
+		}
 	}
 	log.Printf("Loaded %d node dynamic states from cache.db", len(dynamics))
 	return nil

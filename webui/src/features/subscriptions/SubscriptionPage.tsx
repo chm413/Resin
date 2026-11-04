@@ -47,6 +47,7 @@ const subscriptionCreateSchema = z.object({
   source_type: z.enum(["remote", "local"]),
   url: z.string(),
   content: z.string(),
+  user_agent: z.string(),
   update_interval: z.string().trim().min(1, "更新间隔不能为空"),
   ephemeral_node_evict_delay: z.string().trim().min(1, "临时节点驱逐延迟不能为空"),
   enabled: z.boolean(),
@@ -55,6 +56,9 @@ const subscriptionCreateSchema = z.object({
 }).superRefine((value, ctx) => {
   const url = value.url.trim();
   const content = value.content.trim();
+  if (value.user_agent.trim().length > 512) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["user_agent"], message: "User-Agent 不能超过 512 个字符" });
+  }
   if (value.source_type === "remote") {
     if (!url) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["url"], message: "URL 不能为空" });
@@ -80,6 +84,7 @@ const LOCAL_SOURCE_UPDATE_INTERVAL = "12h";
 const SUBSCRIPTION_DISABLE_HINT = "禁用订阅后，相关节点不会参与平台路由、健康统计或自动探测。";
 const SUBSCRIPTION_EPHEMERAL_HINT = "临时订阅的非健康节点会在一段时间后被自动删除。订阅本身不会被删除。";
 const SUBSCRIPTION_INCREMENTAL_HINT = "开启后刷新时保留当前仍存活的旧节点，仅清理失效旧节点，并合并新订阅内容；关闭后仅保留刷新后的订阅内容。";
+const SUBSCRIPTION_USER_AGENT_HINT = "留空则使用全局默认 User-Agent（clash.meta）。部分订阅服务会按 User-Agent 返回不同格式的内容，可按需指定。";
 
 function extractHostname(url: string): string {
   try {
@@ -95,6 +100,7 @@ function subscriptionToEditForm(subscription: Subscription): SubscriptionEditFor
     source_type: subscription.source_type,
     url: subscription.url,
     content: subscription.content ?? "",
+    user_agent: subscription.user_agent ?? "",
     update_interval: subscription.update_interval,
     ephemeral_node_evict_delay: subscription.ephemeral_node_evict_delay,
     enabled: subscription.enabled,
@@ -188,6 +194,7 @@ export function SubscriptionPage() {
       source_type: "remote",
       url: "",
       content: "",
+      user_agent: "",
       update_interval: "12h",
       ephemeral_node_evict_delay: "72h",
       enabled: true,
@@ -206,6 +213,7 @@ export function SubscriptionPage() {
       source_type: "remote",
       url: "",
       content: "",
+      user_agent: "",
       update_interval: "12h",
       ephemeral_node_evict_delay: "72h",
       enabled: true,
@@ -261,6 +269,7 @@ export function SubscriptionPage() {
         source_type: "remote",
         url: "",
         content: "",
+        user_agent: "",
         update_interval: LOCAL_SOURCE_UPDATE_INTERVAL,
         ephemeral_node_evict_delay: "72h",
         enabled: true,
@@ -288,7 +297,7 @@ export function SubscriptionPage() {
         ephemeral: formData.ephemeral,
         incremental_alive_nodes: formData.incremental_alive_nodes,
         ...(formData.source_type === "remote"
-          ? { url: formData.url.trim() }
+          ? { url: formData.url.trim(), user_agent: formData.user_agent.trim() }
           : { content: formData.content }),
       };
       return updateSubscription(selectedSubscription.id, payload);
@@ -438,7 +447,7 @@ export function SubscriptionPage() {
       ephemeral: values.ephemeral,
       incremental_alive_nodes: values.incremental_alive_nodes,
       ...(values.source_type === "remote"
-        ? { url: values.url.trim() }
+        ? { url: values.url.trim(), user_agent: values.user_agent.trim() }
         : { content: values.content }),
     };
     await createMutation.mutateAsync(payload);
@@ -873,6 +882,22 @@ export function SubscriptionPage() {
                           <p className="field-error">{t(editForm.formState.errors.url.message)}</p>
                         ) : null}
                       </div>
+
+                      <div className="field-group field-span-2">
+                        <label className="field-label" htmlFor="edit-sub-user-agent">
+                          {t("拉取 User-Agent")}
+                        </label>
+                        <Input
+                          id="edit-sub-user-agent"
+                          placeholder={t("留空使用默认，例如 clash.meta / ClashforWindows/0.20.39")}
+                          invalid={Boolean(editForm.formState.errors.user_agent)}
+                          {...editForm.register("user_agent")}
+                        />
+                        <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>{t(SUBSCRIPTION_USER_AGENT_HINT)}</p>
+                        {editForm.formState.errors.user_agent?.message ? (
+                          <p className="field-error">{t(editForm.formState.errors.user_agent.message)}</p>
+                        ) : null}
+                      </div>
                     </>
                   ) : (
                     <div className="field-group field-span-2">
@@ -1102,6 +1127,22 @@ export function SubscriptionPage() {
                     />
                     {createForm.formState.errors.url?.message ? (
                       <p className="field-error">{t(createForm.formState.errors.url.message)}</p>
+                    ) : null}
+                  </div>
+
+                  <div className="field-group field-span-2">
+                    <label className="field-label" htmlFor="create-sub-user-agent">
+                      {t("拉取 User-Agent")}
+                    </label>
+                    <Input
+                      id="create-sub-user-agent"
+                      placeholder={t("留空使用默认，例如 clash.meta / ClashforWindows/0.20.39")}
+                      invalid={Boolean(createForm.formState.errors.user_agent)}
+                      {...createForm.register("user_agent")}
+                    />
+                    <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>{t(SUBSCRIPTION_USER_AGENT_HINT)}</p>
+                    {createForm.formState.errors.user_agent?.message ? (
+                      <p className="field-error">{t(createForm.formState.errors.user_agent.message)}</p>
                     ) : null}
                   </div>
                 </>

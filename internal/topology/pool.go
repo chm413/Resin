@@ -659,6 +659,8 @@ func (p *GlobalNodePool) UpdateNodeEgressIP(hash node.Hash, ip *netip.Addr, loc 
 		entry.LastEgressUpdate.Store(nowNs)
 		if oldIP != *ip {
 			entry.SetEgressIP(*ip)
+			// The previous profile describes the old address.
+			entry.ClearIPProfile()
 			ipChanged = true
 		}
 	}
@@ -683,6 +685,19 @@ func (p *GlobalNodePool) UpdateNodeEgressIP(hash node.Hash, ip *netip.Addr, loc 
 	if ipChanged || regionChanged {
 		p.notifyAllPlatformsDirty(hash)
 	}
+	if p.onNodeDynamicChanged != nil {
+		p.onNodeDynamicChanged(hash)
+	}
+}
+
+// UpdateNodeIPProfile stores derived IP intelligence (native/broadcast,
+// proxy annotation) for a node and marks its dynamic row dirty.
+func (p *GlobalNodePool) UpdateNodeIPProfile(hash node.Hash, profile node.IPProfile) {
+	entry, ok := p.nodes.Load(hash)
+	if !ok {
+		return
+	}
+	entry.SetIPProfile(profile)
 	if p.onNodeDynamicChanged != nil {
 		p.onNodeDynamicChanged(hash)
 	}

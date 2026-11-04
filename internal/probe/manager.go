@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math/rand/v2"
@@ -32,6 +33,11 @@ type ProbeConfig struct {
 	// Fetcher executes HTTP via node hash. Injectable for testing.
 	Fetcher Fetcher
 
+	// IPLookup derives IP-type intelligence (native/broadcast, proxy flags)
+	// for an egress IP. Nil disables enrichment; the node then only keeps the
+	// raw egress IP/region.
+	IPLookup func(ctx context.Context, ip netip.Addr) node.IPProfile
+
 	// Interval thresholds — closures for hot-reload from RuntimeConfig.
 	MaxEgressTestInterval           func() time.Duration
 	MaxLatencyTestInterval          func() time.Duration
@@ -58,6 +64,7 @@ type ProbeManager struct {
 	stopOnce    sync.Once
 	wg          sync.WaitGroup
 	fetcher     Fetcher
+	ipLookup    func(ctx context.Context, ip netip.Addr) node.IPProfile
 	workerCount int
 	taskQueue   *probeTaskQueue
 	taskStates  *xsync.Map[probeTaskKey, *probeTaskState]
@@ -261,6 +268,7 @@ func NewProbeManager(cfg ProbeConfig) *ProbeManager {
 		pool:                            cfg.Pool,
 		stopCh:                          make(chan struct{}),
 		fetcher:                         cfg.Fetcher,
+		ipLookup:                        cfg.IPLookup,
 		workerCount:                     conc,
 		taskQueue:                       newProbeTaskQueue(queueCap, queueCap, cfg.ChooseNormalWhenBoth),
 		taskStates:                      xsync.NewMap[probeTaskKey, *probeTaskState](),
@@ -333,6 +341,15 @@ type EgressProbeResult struct {
 	EgressIP      string  `json:"egress_ip"`
 	Region        string  `json:"region,omitempty"`
 	LatencyEwmaMs float64 `json:"latency_ewma_ms"`
+
+	// Derived IP intelligence (empty/unknown when unavailable).
+	IPType           string `json:"ip_type,omitempty"`
+	RegisteredRegion string `json:"registered_region,omitempty"`
+	IsProxy          *bool  `json:"is_proxy,omitempty"`
+	ProxyKind        string `json:"proxy_kind,omitempty"`
+	ProxySource      string `json:"proxy_source,omitempty"`
+	RiskScore        *int   `json:"risk_score,omitempty"`
+	IPProfileUpdated string `json:"ip_profile_updated,omitempty"`
 }
 
 // ProbeEgressSync performs a blocking egress probe and returns the results.
@@ -376,10 +393,24 @@ func (m *ProbeManager) ProbeEgressSync(hash node.Hash) (*EgressProbeResult, erro
 		}
 	}
 
-	return &EgressProbeResult{
+	res := &EgressProbeResult{
 		EgressIP:      ip.String(),
 		LatencyEwmaMs: ewmaMs,
-	}, nil
+	}
+	if profile := entry.GetIPProfile(); profile.IP == ip {
+		res.IPType = profile.Type
+		res.RegisteredRegion = profile.RegisteredCountry
+		res.ProxyKind = profile.ProxyKind
+		res.ProxySource = profile.ProxySource
+		res.RiskScore = profile.RiskScore
+		if profile.ProxyFlag != node.ProxyFlagUnknown {
+			res.IsProxy = boolPtr(profile.ProxyFlag == node.ProxyFlagYes)
+		}
+		if !profile.ObservedAt.IsZero() {
+			res.IPProfileUpdated = profile.ObservedAt.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	return res, nil
 }
 
 // LatencyProbeResult holds the results of a synchronous latency probe.
@@ -800,8 +831,23 @@ func (m *ProbeManager) performEgressProbe(hash node.Hash) (netip.Addr, egressPro
 		return netip.Addr{}, egressProbeParseError, err
 	}
 	m.pool.UpdateNodeEgressIP(hash, &ip, loc)
+	m.enrichIPProfile(hash, ip)
 	return ip, egressProbeNoError, nil
 }
+
+// enrichIPProfile derives and stores native/broadcast + proxy intelligence for
+// a freshly observed egress IP. Failures are non-fatal: the raw egress IP has
+// already been persisted.
+func (m *ProbeManager) enrichIPProfile(hash node.Hash, ip netip.Addr) {
+	if m.ipLookup == nil {
+		return
+	}
+	profile := m.ipLookup(context.Background(), ip)
+	profile.IP = ip
+	m.pool.UpdateNodeIPProfile(hash, profile)
+}
+
+func boolPtr(v bool) *bool { return &v }
 
 func (m *ProbeManager) performLatencyProbe(hash node.Hash, testURL string) error {
 	domain := netutil.ExtractDomain(testURL)

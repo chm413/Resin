@@ -2,6 +2,7 @@
 package subscription
 
 import (
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -120,6 +121,9 @@ type Subscription struct {
 	url        string
 	sourceType string
 	content    string
+	// userAgent overrides the HTTP User-Agent for remote pulls.
+	// Empty means "fall back to the process-wide default".
+	userAgent string
 	// updateIntervalNs is the configured subscription refresh interval.
 	updateIntervalNs      int64
 	name                  string
@@ -200,6 +204,27 @@ func (s *Subscription) URL() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.url
+}
+
+// UserAgent returns the subscription-specific HTTP User-Agent override
+// (thread-safe). Empty means the caller should use the global default.
+func (s *Subscription) UserAgent() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.userAgent
+}
+
+// SetUserAgent updates the per-subscription User-Agent override.
+// It participates in the refresh-input config version because the value
+// changes the fetch request.
+func (s *Subscription) SetUserAgent(userAgent string) {
+	userAgent = normalizeUserAgent(userAgent)
+	s.mu.Lock()
+	if s.userAgent != userAgent {
+		s.userAgent = userAgent
+		s.configVersion.Add(1)
+	}
+	s.mu.Unlock()
 }
 
 // SourceType returns the subscription source type (thread-safe).
@@ -365,6 +390,17 @@ func DiffHashes(
 	})
 
 	return added, kept, removed
+}
+
+// normalizeUserAgent trims surrounding whitespace and strips CR/LF so a
+// malformed value can never break out of the HTTP header line.
+func normalizeUserAgent(userAgent string) string {
+	userAgent = strings.TrimSpace(userAgent)
+	if userAgent == "" {
+		return ""
+	}
+	userAgent = strings.NewReplacer("\r", " ", "\n", " ").Replace(userAgent)
+	return strings.TrimSpace(userAgent)
 }
 
 func normalizeSourceType(sourceType string) string {
