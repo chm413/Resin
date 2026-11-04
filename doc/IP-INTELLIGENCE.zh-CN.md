@@ -75,18 +75,68 @@ Resin 使用 MaxMind 兼容库中的两个字段：
 
 默认 `none`：只做本地原生/广播判定，不产生任何外部请求。
 
-```bash
-# 关闭（默认）
-RESIN_IP_INTEL_PROVIDER=none
+### 4.0 前置条件：GeoIP 库必须是真实地理库
 
-# 启用 ipapi.is（示例）
-RESIN_IP_INTEL_PROVIDER=ipapiis
+原生/广播判定依赖 `country` 与 `registered_country` 两个字段的国家码是否一致。**不是所有 `country.mmdb` 都提供这两个字段**：
+
+| 库 | `country.iso_code` | `registered_country` | 能否判定 |
+| --- | --- | --- | --- |
+| GeoLite2-Country | 真实国家码（`CN`/`DE`） | 有 | ✅ |
+| MetaCubeX `meta-rules-dat` 的 `country.mmdb` | **分类标签**（`CLOUDFLARE`/`TOR`） | **无** | ❌ 全部 unknown |
+
+实测：用 GeoLite2-Country 抽样 20000 个公网 IP，native 16189、broadcast 885、无地理数据 1381；用 MetaCubeX 分类库，三项结果为 0 / 0 / 18455，即完全无法判定。
+
+因此：
+
+- 默认下载源指向 GeoLite2-Country，可用 `RESIN_GEOIP_DB_URL` 覆盖；
+- `iso_code` 若不是两位字母，一律视为未知，避免分类标签污染区域过滤器；
+- 加载到不含地理数据的库时，启动日志会打印告警：
+
+```
+[geoip] warning: ...\country.mmdb carries no ISO country data (likely a routing
+classification database); native/broadcast will stay unknown.
+```
+
+```bash
+# 自定义下载源（必须是含 registered_country 的真实地理库）
+RESIN_GEOIP_DB_URL=https://example.com/GeoLite2-Country.mmdb
+# 可选完整性校验
+RESIN_GEOIP_DB_DIGEST=sha256:<64位十六进制>
+```
+
+### 4.1 配置入口划分
+
+| 配置项 | 位置 | 生效方式 |
+| --- | --- | --- |
+| 数据源 `ip_intel_provider` | 运行时配置 / WebUI | 立即生效，无需重启 |
+| 查询超时 `ip_intel_timeout` | 运行时配置 / WebUI | 立即生效 |
+| 缓存 TTL `ip_intel_cache_ttl` | 运行时配置 / WebUI | 立即生效 |
+| API Key | **仅环境变量** | 改动需重启 |
+| 原生/广播判定 | 本地 GeoIP 库 | 始终启用，无开关 |
+
+运行时字段通过 `PATCH /api/v1/system/config` 或 WebUI「系统设置 → 出口 IP 情报」修改，落库到 `state.db`，重启后保持。切换数据源会重建 Provider 并清空该数据源的查询缓存，避免把 A 数据源的结论当成 B 的。
+
+环境变量只作为**初始值**：数据库里没有持久化配置、或对应字段为空时才会采用。一旦在 UI 改过，以持久化值为准。
+
+```bash
+# API Key（唯一必须走环境变量的部分）
 RESIN_IP_INTEL_API_KEY=your-key
+
+# 也可按数据源分别配置，便于在 UI 里随时切换
+RESIN_IP_INTEL_API_KEY_IPAPIIS=key-a
+RESIN_IP_INTEL_API_KEY_PROXYCHECK=key-b
+
+# 初始值（仅首次启动 / 字段为空时生效）
+RESIN_IP_INTEL_PROVIDER=none
 RESIN_IP_INTEL_TIMEOUT=8s
 RESIN_IP_INTEL_CACHE_TTL=24h
 ```
 
 可选值：`none`、`ipapiis`、`ipinfo`、`proxycheck`、`iplocation`。
+
+UI 中的数据源下拉只允许选择「已配置 Key」或本身免 Key 的项；后端同样会校验，未配置 Key 时 `PATCH` 返回 `400` 并提示应设置的环境变量名。Key 缺失不会静默降级成「干净」，代理标注保持 `unknown`。
+
+### 4.2 iplocation.net 抓取实现
 
 `iplocation` 为**网页抓取**实现（非官方 API）：
 
@@ -97,6 +147,8 @@ RESIN_IP_INTEL_CACHE_TTL=24h
 - 联调测试：`RESIN_LIVE_IPLOCATION_TEST=1 go test ./internal/ipintel/ -run TestIPLocationProvider_Live -v`。
 
 前端在节点列表的出口 IP 与节点详情抽屉提供点击跳转（新标签页）到同一查询页，便于人工核对完整报告与多数据源对比。
+
+### 4.3 节点字段
 
 节点 API（`GET /api/v1/nodes`、`GET /api/v1/nodes/{hash}`）新增字段：
 
@@ -120,6 +172,6 @@ RESIN_IP_INTEL_CACHE_TTL=24h
 ## 5. 待确认事项
 
 1. 生产环境选用哪个 Provider（推荐先用 `ipapiis` 或 `proxycheck` 小流量验证准确性）。
-2. 是否需要把 Provider、Key、TTL 做成 WebUI 的运行时配置（当前为环境变量，修改需重启）。
+2. ~~是否需要把 Provider、Key、TTL 做成 WebUI 的运行时配置~~ → 已完成：数据源/TTL/超时已下沉到运行时配置（热生效），API Key 保留在环境变量，见 4.1。
 3. 是否需要把 `ip_type` / `is_proxy` 纳入 Platform 过滤器（例如只允许原生、干净 IP 进入某平台）。
 4. 大规模场景是否切换到离线 MMDB（MaxMind Anonymous Plus / IP2Proxy），以及授权预算。

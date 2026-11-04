@@ -15,6 +15,9 @@ export type RuntimeConfig = {
   latency_decay_window: string;
   cache_flush_interval: string;
   cache_flush_dirty_threshold: number;
+  ip_intel_provider: string;
+  ip_intel_timeout: string;
+  ip_intel_cache_ttl: string;
 };
 
 export type EnvConfig = {
@@ -55,6 +58,9 @@ export type EnvConfig = {
   metric_leases_retention_seconds: number;
   metric_latency_bin_width_ms: number;
   metric_latency_bin_overflow_ms: number;
+  ip_intel_provider: string;
+  ip_intel_api_key_set: boolean;
+  ip_intel_providers_with_key: string[];
   admin_token_set: boolean;
   proxy_token_set: boolean;
   admin_token_weak: boolean;

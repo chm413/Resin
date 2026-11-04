@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -589,6 +590,57 @@ func TestLoadEnvConfig_InvalidProxyTransportSettings(t *testing.T) {
 
 // --- test helpers ---
 
+func TestLoadEnvConfig_IPIntelPerProviderKeys(t *testing.T) {
+	envs := requiredEnvs()
+	envs["RESIN_IP_INTEL_PROVIDER"] = "ipapiis"
+	envs["RESIN_IP_INTEL_API_KEY_PROXYCHECK"] = "pc-key"
+	setEnvs(t, envs)
+
+	// ipapiis needs a key and neither variable provides one.
+	if _, err := LoadEnvConfig(); err == nil {
+		t.Fatal("expected error when the selected provider has no API key")
+	}
+
+	envs["RESIN_IP_INTEL_API_KEY"] = "shared-key"
+	setEnvs(t, envs)
+	cfg, err := LoadEnvConfig()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertEqual(t, "IPIntelProvider", cfg.IPIntelProvider, "ipapiis")
+	assertEqual(t, "key(ipapiis)", cfg.IPIntelKeyFor("ipapiis"), "shared-key")
+	// Per-provider key wins over the shared one.
+	assertEqual(t, "key(proxycheck)", cfg.IPIntelKeyFor("proxycheck"), "pc-key")
+	// Unknown provider falls back to the shared key.
+	assertEqual(t, "key(ipinfo)", cfg.IPIntelKeyFor("ipinfo"), "shared-key")
+
+	withKey := cfg.ProvidersWithAPIKey()
+	for _, want := range []string{"iplocation", "ipapiis", "ipinfo", "proxycheck"} {
+		if !slices.Contains(withKey, want) {
+			t.Errorf("ProvidersWithAPIKey missing %q: %v", want, withKey)
+		}
+	}
+	if slices.Contains(withKey, "none") {
+		t.Errorf("ProvidersWithAPIKey must not list %q: %v", "none", withKey)
+	}
+}
+
+func TestLoadEnvConfig_IPIntelKeylessProvider(t *testing.T) {
+	envs := requiredEnvs()
+	envs["RESIN_IP_INTEL_PROVIDER"] = "iplocation"
+	setEnvs(t, envs)
+
+	cfg, err := LoadEnvConfig()
+	if err != nil {
+		t.Fatalf("keyless provider should load without a key: %v", err)
+	}
+	if got := cfg.IPIntelKeyFor("iplocation"); got != "" {
+		t.Errorf("key(iplocation): got %q want empty", got)
+	}
+}
+
+// --- test helpers ---
+
 func assertEqual[T comparable](t *testing.T, name string, got, want T) {
 	t.Helper()
 	if got != want {
@@ -600,5 +652,41 @@ func assertContains(t *testing.T, s, substr string) {
 	t.Helper()
 	if !strings.Contains(s, substr) {
 		t.Errorf("expected %q to contain %q", s, substr)
+	}
+}
+
+func TestLoadEnvConfig_GeoIPDBURL(t *testing.T) {
+	envs := requiredEnvs()
+	setEnvs(t, envs)
+
+	cfg, err := LoadEnvConfig()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.GeoIPDBURL != DefaultGeoIPDBURL {
+		t.Fatalf("default DB URL: got %q want %q", cfg.GeoIPDBURL, DefaultGeoIPDBURL)
+	}
+
+	envs["RESIN_GEOIP_DB_URL"] = "ftp://example.com/x.mmdb"
+	setEnvs(t, envs)
+	if _, err := LoadEnvConfig(); err == nil {
+		t.Fatal("non-http URL should be rejected")
+	}
+
+	envs["RESIN_GEOIP_DB_URL"] = "https://example.com/x.mmdb"
+	envs["RESIN_GEOIP_DB_DIGEST"] = "sha256:nothex"
+	setEnvs(t, envs)
+	if _, err := LoadEnvConfig(); err == nil {
+		t.Fatal("malformed digest should be rejected")
+	}
+
+	envs["RESIN_GEOIP_DB_DIGEST"] = "sha256:" + strings.Repeat("a", 64)
+	setEnvs(t, envs)
+	cfg, err = LoadEnvConfig()
+	if err != nil {
+		t.Fatalf("valid digest should load: %v", err)
+	}
+	if cfg.GeoIPDBURL != "https://example.com/x.mmdb" {
+		t.Fatalf("DB URL override: got %q", cfg.GeoIPDBURL)
 	}
 }

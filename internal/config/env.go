@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -30,9 +31,17 @@ type EnvConfig struct {
 	APIMaxBodyBytes int
 
 	// Core
-	MaxLatencyTableEntries                          int
-	ProbeConcurrency                                int
-	GeoIPUpdateSchedule                             string
+	MaxLatencyTableEntries int
+	ProbeConcurrency       int
+	GeoIPUpdateSchedule    string
+	// GeoIPDBURL overrides the GeoIP database download URL. Defaults to a real
+	// GeoLite2-Country build; the MetaCubeX release the project used before is
+	// a routing-classification database without registered_country, which
+	// makes native/broadcast classification impossible.
+	GeoIPDBURL string
+	// GeoIPDBDigest is an optional "sha256:<hex>" integrity check for
+	// GeoIPDBURL downloads.
+	GeoIPDBDigest                                   string
 	DefaultPlatformStickyTTL                        time.Duration
 	DefaultPlatformRegexFilters                     []string
 	DefaultPlatformRegionFilters                    []string
@@ -51,6 +60,11 @@ type EnvConfig struct {
 	// Egress IP intelligence (native/broadcast + optional proxy reputation).
 	IPIntelProvider string
 	IPIntelAPIKey   string
+	// IPIntelAPIKeys maps provider name → API key, loaded from
+	// RESIN_IP_INTEL_API_KEY_<PROVIDER>. Providers listed here win over the
+	// shared IPIntelAPIKey so the runtime provider switch can serve several
+	// sources without restarting.
+	IPIntelAPIKeys  map[string]string
 	IPIntelTimeout  time.Duration
 	IPIntelCacheTTL time.Duration
 
@@ -108,6 +122,8 @@ func LoadEnvConfig() (*EnvConfig, error) {
 	cfg.MaxLatencyTableEntries = envInt("RESIN_MAX_LATENCY_TABLE_ENTRIES", 12, &errs)
 	cfg.ProbeConcurrency = envInt("RESIN_PROBE_CONCURRENCY", 1000, &errs)
 	cfg.GeoIPUpdateSchedule = envStr("RESIN_GEOIP_UPDATE_SCHEDULE", "0 7 * * *")
+	cfg.GeoIPDBURL = envStr("RESIN_GEOIP_DB_URL", DefaultGeoIPDBURL)
+	cfg.GeoIPDBDigest = strings.TrimSpace(envStr("RESIN_GEOIP_DB_DIGEST", ""))
 	cfg.DefaultPlatformStickyTTL = envDuration("RESIN_DEFAULT_PLATFORM_STICKY_TTL", 7*24*time.Hour, &errs)
 	cfg.DefaultPlatformRegexFilters = envStringSlice("RESIN_DEFAULT_PLATFORM_REGEX_FILTERS", []string{}, &errs)
 	cfg.DefaultPlatformRegionFilters = envStringSlice("RESIN_DEFAULT_PLATFORM_REGION_FILTERS", []string{}, &errs)
@@ -138,6 +154,7 @@ func LoadEnvConfig() (*EnvConfig, error) {
 	// --- Egress IP intelligence ---
 	cfg.IPIntelProvider = strings.ToLower(strings.TrimSpace(envStr("RESIN_IP_INTEL_PROVIDER", "none")))
 	cfg.IPIntelAPIKey = strings.TrimSpace(envStr("RESIN_IP_INTEL_API_KEY", ""))
+	cfg.IPIntelAPIKeys = loadIPIntelAPIKeys()
 	cfg.IPIntelTimeout = envDuration("RESIN_IP_INTEL_TIMEOUT", 8*time.Second, &errs)
 	cfg.IPIntelCacheTTL = envDuration("RESIN_IP_INTEL_CACHE_TTL", 24*time.Hour, &errs)
 
@@ -214,6 +231,14 @@ func LoadEnvConfig() (*EnvConfig, error) {
 	}
 	if _, err := cron.ParseStandard(cfg.GeoIPUpdateSchedule); err != nil {
 		errs = append(errs, fmt.Sprintf("RESIN_GEOIP_UPDATE_SCHEDULE: invalid cron expression %q: %v", cfg.GeoIPUpdateSchedule, err))
+	}
+	if u := strings.TrimSpace(cfg.GeoIPDBURL); u != "" {
+		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			errs = append(errs, "RESIN_GEOIP_DB_URL must be an http(s) absolute URL")
+		}
+	}
+	if d := strings.TrimSpace(cfg.GeoIPDBDigest); d != "" && !isSHA256Digest(d) {
+		errs = append(errs, "RESIN_GEOIP_DB_DIGEST must look like sha256:<64 hex chars>")
 	}
 	if cfg.DefaultPlatformStickyTTL <= 0 {
 		errs = append(errs, "RESIN_DEFAULT_PLATFORM_STICKY_TTL must be positive")
@@ -311,9 +336,10 @@ func LoadEnvConfig() (*EnvConfig, error) {
 	if cfg.IPIntelCacheTTL <= 0 {
 		errs = append(errs, "RESIN_IP_INTEL_CACHE_TTL must be positive")
 	}
-	if ipintel.RequiresAPIKey(cfg.IPIntelProvider) && cfg.IPIntelAPIKey == "" {
+	if ipintel.RequiresAPIKey(cfg.IPIntelProvider) && cfg.IPIntelKeyFor(cfg.IPIntelProvider) == "" {
 		errs = append(errs, fmt.Sprintf(
-			"RESIN_IP_INTEL_API_KEY must be set when RESIN_IP_INTEL_PROVIDER=%s",
+			"RESIN_IP_INTEL_API_KEY (or %s) must be set when RESIN_IP_INTEL_PROVIDER=%s",
+			ipIntelAPIKeyEnvName(cfg.IPIntelProvider),
 			cfg.IPIntelProvider,
 		))
 	}
@@ -449,4 +475,77 @@ func ValidateProxyTokenForV1(token string) error {
 		return fmt.Errorf("must not contain spaces, tabs, newlines, or carriage returns")
 	}
 	return nil
+}
+
+// DefaultGeoIPDBURL points at a GeoLite2-Country build carrying both country
+// and registered_country. Native/broadcast classification needs the latter.
+const DefaultGeoIPDBURL = "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-Country.mmdb"
+
+func isSHA256Digest(s string) bool {
+	s = strings.ToLower(strings.TrimSpace(s))
+	const prefix = "sha256:"
+	if !strings.HasPrefix(s, prefix) {
+		return false
+	}
+	hash := strings.TrimSpace(strings.TrimPrefix(s, prefix))
+	if len(hash) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil
+}
+
+// ipIntelAPIKeyEnvName builds the per-provider API key environment variable
+// name, e.g. provider "proxycheck" → RESIN_IP_INTEL_API_KEY_PROXYCHECK.
+func ipIntelAPIKeyEnvName(provider string) string {
+	return "RESIN_IP_INTEL_API_KEY_" + strings.ToUpper(strings.TrimSpace(provider))
+}
+
+// loadIPIntelAPIKeys reads per-provider API keys so that switching provider at
+// runtime does not require a restart.
+func loadIPIntelAPIKeys() map[string]string {
+	keys := make(map[string]string)
+	for _, name := range ipintel.SupportedProviders {
+		if name == ipintel.ProviderNone || !ipintel.RequiresAPIKey(name) {
+			continue
+		}
+		if v := strings.TrimSpace(envStr(ipIntelAPIKeyEnvName(name), "")); v != "" {
+			keys[name] = v
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	return keys
+}
+
+// IPIntelKeyFor returns the API key to use for a provider: the per-provider
+// variable when set, otherwise the shared RESIN_IP_INTEL_API_KEY.
+func (c *EnvConfig) IPIntelKeyFor(provider string) string {
+	if c == nil {
+		return ""
+	}
+	name := strings.ToLower(strings.TrimSpace(provider))
+	if key, ok := c.IPIntelAPIKeys[name]; ok && key != "" {
+		return key
+	}
+	return c.IPIntelAPIKey
+}
+
+// ProvidersWithAPIKey lists provider names that have a usable API key, so the
+// UI can tell which sources are switchable without leaking key material.
+func (c *EnvConfig) ProvidersWithAPIKey() []string {
+	if c == nil {
+		return nil
+	}
+	out := make([]string, 0, len(ipintel.SupportedProviders))
+	for _, name := range ipintel.SupportedProviders {
+		if name == ipintel.ProviderNone {
+			continue
+		}
+		if !ipintel.RequiresAPIKey(name) || c.IPIntelKeyFor(name) != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }

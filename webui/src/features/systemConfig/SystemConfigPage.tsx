@@ -5,6 +5,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
+import { Select } from "../../components/ui/Select";
 import { Switch } from "../../components/ui/Switch";
 import { Textarea } from "../../components/ui/Textarea";
 import { ToastContainer } from "../../components/ui/Toast";
@@ -31,6 +32,9 @@ type RuntimeConfigForm = {
   latency_decay_window: string;
   cache_flush_interval: string;
   cache_flush_dirty_threshold: string;
+  ip_intel_provider: string;
+  ip_intel_timeout: string;
+  ip_intel_cache_ttl: string;
 };
 
 const EDITABLE_FIELDS: Array<keyof RuntimeConfig> = [
@@ -50,6 +54,9 @@ const EDITABLE_FIELDS: Array<keyof RuntimeConfig> = [
   "latency_decay_window",
   "cache_flush_interval",
   "cache_flush_dirty_threshold",
+  "ip_intel_provider",
+  "ip_intel_timeout",
+  "ip_intel_cache_ttl",
 ];
 
 const FIELD_LABELS: Record<keyof RuntimeConfig, string> = {
@@ -69,7 +76,19 @@ const FIELD_LABELS: Record<keyof RuntimeConfig, string> = {
   latency_decay_window: "历史延迟衰减窗口",
   cache_flush_interval: "缓存异步刷盘间隔",
   cache_flush_dirty_threshold: "缓存刷盘脏阈值",
+  ip_intel_provider: "出口 IP 查询数据源",
+  ip_intel_timeout: "查询超时",
+  ip_intel_cache_ttl: "查询结果缓存有效期",
 };
+
+// Keep in sync with ipintel.SupportedProviders on the backend.
+const IP_INTEL_PROVIDER_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "none", label: "不查询（仅本地判定原生/广播）" },
+  { value: "iplocation", label: "iplocation.net（网页抓取）" },
+  { value: "ipapiis", label: "ipapi.is" },
+  { value: "ipinfo", label: "ipinfo.io" },
+  { value: "proxycheck", label: "proxycheck.io" },
+];
 
 const ALLOCATION_POLICY_LABELS: Record<string, string> = {
   BALANCED: "均衡",
@@ -106,6 +125,9 @@ function configToForm(config: RuntimeConfig): RuntimeConfigForm {
     latency_decay_window: config.latency_decay_window,
     cache_flush_interval: config.cache_flush_interval,
     cache_flush_dirty_threshold: String(config.cache_flush_dirty_threshold),
+    ip_intel_provider: config.ip_intel_provider,
+    ip_intel_timeout: config.ip_intel_timeout,
+    ip_intel_cache_ttl: config.ip_intel_cache_ttl,
   };
 }
 
@@ -180,6 +202,9 @@ function parseForm(form: RuntimeConfigForm): RuntimeConfig {
     latency_decay_window: parseDurationField("历史延迟衰减窗口", form.latency_decay_window),
     cache_flush_interval: parseDurationField("缓存异步刷盘间隔", form.cache_flush_interval),
     cache_flush_dirty_threshold: parseNonNegativeInt("缓存刷盘脏阈值", form.cache_flush_dirty_threshold),
+    ip_intel_provider: form.ip_intel_provider.trim(),
+    ip_intel_timeout: parseDurationField("查询超时", form.ip_intel_timeout),
+    ip_intel_cache_ttl: parseDurationField("查询结果缓存有效期", form.ip_intel_cache_ttl),
   };
 }
 
@@ -258,6 +283,8 @@ export function SystemConfigPage() {
   const baseline = configQuery.data ?? null;
   const defaultBaseline = defaultConfigQuery.data ?? null;
   const envBaseline = envConfigQuery.data ?? null;
+  // Providers that have an API key in env; keyless sources are always listed.
+  const ipIntelProvidersWithKey = envBaseline?.ip_intel_providers_with_key ?? [];
 
   const form = useMemo(() => {
     if (!baseline) {
@@ -670,6 +697,68 @@ export function SystemConfigPage() {
                       placeholder={"gstatic.com\ngoogle.com\ncloudflare.com"}
                       value={form.latency_authorities_raw}
                       onChange={(event) => setFormField("latency_authorities_raw", event.target.value)}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="syscfg-section">
+                <h4>{t("出口 IP 情报")}</h4>
+                <div className="form-grid">
+                  <div className="field-group field-span-2">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-ip-intel-provider" style={{ margin: 0 }}>
+                        {t("出口 IP 查询数据源")}
+                      </label>
+                      {renderRestoreButton("ip_intel_provider")}
+                    </div>
+                    <Select
+                      id="sys-ip-intel-provider"
+                      value={form.ip_intel_provider}
+                      onChange={(event) => setFormField("ip_intel_provider", event.target.value)}
+                    >
+                      {IP_INTEL_PROVIDER_OPTIONS.map((option) => {
+                        const usable =
+                          option.value === "none" || ipIntelProvidersWithKey.includes(option.value);
+                        return (
+                          <option key={option.value} value={option.value} disabled={!usable}>
+                            {usable ? t(option.label) : `${t(option.label)} — ${t("未配置 API Key")}`}
+                          </option>
+                        );
+                      })}
+                    </Select>
+                    <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                      {t(
+                        "仅影响代理/风险标注；原生与广播判定始终使用本地 GeoIP 库。切换后立即生效，无需重启；已有节点需重新探测后才更新标注。API Key 只能通过环境变量配置。",
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-ip-intel-timeout" style={{ margin: 0 }}>
+                        {t("查询超时")}
+                      </label>
+                      {renderRestoreButton("ip_intel_timeout")}
+                    </div>
+                    <Input
+                      id="sys-ip-intel-timeout"
+                      value={form.ip_intel_timeout}
+                      onChange={(event) => setFormField("ip_intel_timeout", event.target.value)}
+                    />
+                  </div>
+
+                  <div className="field-group">
+                    <div style={{ display: "flex", alignItems: "center" }}>
+                      <label className="field-label" htmlFor="sys-ip-intel-cache-ttl" style={{ margin: 0 }}>
+                        {t("查询结果缓存有效期")}
+                      </label>
+                      {renderRestoreButton("ip_intel_cache_ttl")}
+                    </div>
+                    <Input
+                      id="sys-ip-intel-cache-ttl"
+                      value={form.ip_intel_cache_ttl}
+                      onChange={(event) => setFormField("ip_intel_cache_ttl", event.target.value)}
                     />
                   </div>
                 </div>

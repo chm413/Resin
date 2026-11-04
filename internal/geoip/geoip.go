@@ -86,12 +86,32 @@ func (m *mmdbReader) LookupDetail(ip netip.Addr) Detail {
 	if err := m.reader.Lookup(net.IP(ip.AsSlice()), &record); err != nil {
 		return Detail{}
 	}
-	observed := strings.ToLower(record.Country.ISOCode)
-	registered := strings.ToLower(record.RegisteredCountry.ISOCode)
+	observed := normalizeISOCode(record.Country.ISOCode)
+	registered := normalizeISOCode(record.RegisteredCountry.ISOCode)
 	if observed == "" {
 		observed = registered
 	}
 	return Detail{Country: observed, RegisteredCountry: registered}
+}
+
+// normalizeISOCode accepts only real two-letter country codes.
+//
+// Routing-classification databases (for example MetaCubeX country.mmdb)
+// overload country.iso_code with category labels such as "CLOUDFLARE" or
+// "TOR" and omit registered_country entirely. Passing those through would
+// pollute region filters and make native/broadcast look like real answers,
+// so anything that is not two ASCII letters is treated as "unknown".
+func normalizeISOCode(code string) string {
+	code = strings.ToLower(strings.TrimSpace(code))
+	if len(code) != 2 {
+		return ""
+	}
+	for i := 0; i < len(code); i++ {
+		if code[i] < 'a' || code[i] > 'z' {
+			return ""
+		}
+	}
+	return code
 }
 
 func (m *mmdbReader) Close() error {
@@ -122,6 +142,18 @@ type ServiceConfig struct {
 	UpdateSchedule string             // cron expression, default "0 7 * * *"
 	OpenDB         OpenFunc           // function to open the database
 	Downloader     netutil.Downloader // shared downloader for fetching releases
+	// DBURL, when non-empty, downloads the database straight from this URL
+	// instead of resolving a GitHub release asset.
+	//
+	// This exists because the release used historically (MetaCubeX
+	// meta-rules-dat) publishes a *routing classification* database: its
+	// country.iso_code holds labels like "CLOUDFLARE"/"TOR" and it has no
+	// registered_country field, so native/broadcast can never be derived
+	// from it.
+	DBURL string
+	// DBDigest is an optional "sha256:<hex>" digest enforced on DBURL
+	// downloads. Empty means HTTPS transport integrity only.
+	DBDigest string
 }
 
 // ReleaseAPIURL is the GitHub API endpoint for the latest MetaCubeX rules release.
@@ -136,6 +168,8 @@ type Service struct {
 	dbFilename  string
 	openDB      OpenFunc
 	downloader  netutil.Downloader
+	dbURL       string
+	dbDigest    string
 	cron        *cron.Cron
 	cronEntryID cron.EntryID
 	updateMu    sync.Mutex // serializes UpdateNow calls
@@ -168,6 +202,8 @@ func NewService(cfg ServiceConfig) *Service {
 	s := &Service{
 		cacheDir:   cfg.CacheDir,
 		dbFilename: cfg.DBFilename,
+		dbURL:      strings.TrimSpace(cfg.DBURL),
+		dbDigest:   strings.TrimSpace(cfg.DBDigest),
 		openDB:     cfg.OpenDB,
 		downloader: cfg.Downloader,
 		cron:       c,
@@ -197,13 +233,23 @@ func (s *Service) Start() error {
 	info, err := os.Stat(dbPath)
 	if err == nil {
 		// Load existing database.
-		if err := s.reloadReader(dbPath); err != nil {
-			log.Printf("[geoip] failed to load initial db: %v", err)
+		loadErr := s.reloadReader(dbPath)
+		if loadErr != nil {
+			log.Printf("[geoip] failed to load initial db: %v", loadErr)
 		}
 
-		// Check staleness: if mtime is older than the scheduled interval,
-		// trigger an immediate background update.
-		if s.isStale(info.ModTime()) {
+		switch {
+		case loadErr == nil && !s.readerHasGeoData() && time.Since(info.ModTime()) > geoDataRefreshCooldown:
+			// Migration path: databases written before the default source was
+			// fixed carry no ISO country data, so native/broadcast would stay
+			// broken forever. Re-download once instead of waiting for the cron.
+			log.Println("[geoip] loaded database has no ISO country data; forcing background update")
+			go func() {
+				if err := s.UpdateNow(); err != nil {
+					log.Printf("[geoip] corrective update failed: %v", err)
+				}
+			}()
+		case s.isStale(info.ModTime()):
 			log.Println("[geoip] database is stale, triggering background update")
 			go func() {
 				if err := s.UpdateNow(); err != nil {
@@ -224,6 +270,29 @@ func (s *Service) Start() error {
 	}
 	s.cron.Start()
 	return nil
+}
+
+// geoDataRefreshCooldown bounds how often a startup can force a corrective
+// download for a database that carries no ISO country data. Prevents a
+// restart loop from hammering the mirror when the configured source is itself
+// a classification database.
+const geoDataRefreshCooldown = 6 * time.Hour
+
+// readerHasGeoData probes the loaded database with a well-known address to see
+// whether it can answer country questions at all.
+func (s *Service) readerHasGeoData() bool {
+	s.mu.RLock()
+	reader := s.reader
+	s.mu.RUnlock()
+	if reader == nil {
+		return false
+	}
+	dr, ok := reader.(DetailReader)
+	if !ok {
+		return false
+	}
+	d := dr.LookupDetail(netip.MustParseAddr("8.8.8.8"))
+	return d.Country != "" || d.RegisteredCountry != ""
 }
 
 // isStale returns true if the file's mtime is older than the expected
@@ -312,6 +381,54 @@ type releaseInfo struct {
 	Assets  []releaseAsset `json:"assets"`
 }
 
+// fetchDatabase returns the database bytes plus the expected SHA256 digest
+// (empty when the source does not publish one).
+//
+// Two modes: a direct URL when configured, otherwise the GitHub release asset
+// lookup, which requires the release to publish a digest.
+func (s *Service) fetchDatabase(ctx context.Context) ([]byte, string, error) {
+	if s.dbURL != "" {
+		data, err := s.downloader.Download(ctx, s.dbURL)
+		if err != nil {
+			return nil, "", fmt.Errorf("geoip: download db: %w", err)
+		}
+		return data, parseSHA256Digest(s.dbDigest), nil
+	}
+
+	releaseBody, err := s.downloader.Download(ctx, ReleaseAPIURL)
+	if err != nil {
+		return nil, "", fmt.Errorf("geoip: fetch release info: %w", err)
+	}
+
+	var release releaseInfo
+	if err := json.Unmarshal(releaseBody, &release); err != nil {
+		return nil, "", fmt.Errorf("geoip: parse release info: %w", err)
+	}
+
+	assetURL, digest := "", ""
+	for _, a := range release.Assets {
+		if a.Name == s.dbFilename {
+			assetURL = a.BrowserDownloadURL
+			if a.Digest != nil {
+				digest = *a.Digest
+			}
+		}
+	}
+	if assetURL == "" {
+		return nil, "", fmt.Errorf("geoip: asset %q not found in release %s", s.dbFilename, release.TagName)
+	}
+	expectedHash := parseSHA256Digest(digest)
+	if expectedHash == "" {
+		return nil, "", fmt.Errorf("geoip: asset %q missing valid sha256 digest in release %s", s.dbFilename, release.TagName)
+	}
+
+	data, err := s.downloader.Download(ctx, assetURL)
+	if err != nil {
+		return nil, "", fmt.Errorf("geoip: download db: %w", err)
+	}
+	return data, expectedHash, nil
+}
+
 // UpdateNow downloads the latest GeoIP database from GitHub, verifies SHA256,
 // atomically replaces the local file, and hot-reloads the reader.
 // Serialized via updateMu to prevent concurrent temp file races.
@@ -336,39 +453,10 @@ func (s *Service) UpdateNow() error {
 		return err
 	}
 
-	// 1. Fetch latest release metadata.
-	releaseBody, err := s.downloader.Download(ctx, ReleaseAPIURL)
+	// 1. Fetch database bytes and the expected digest (when available).
+	dbData, expectedHash, err := s.fetchDatabase(ctx)
 	if err != nil {
-		return fmt.Errorf("geoip: fetch release info: %w", err)
-	}
-
-	var release releaseInfo
-	if err := json.Unmarshal(releaseBody, &release); err != nil {
-		return fmt.Errorf("geoip: parse release info: %w", err)
-	}
-
-	// 2. Find the .db asset URL and its SHA256 digest.
-	dbURL, digest := "", ""
-	for _, a := range release.Assets {
-		if a.Name == s.dbFilename {
-			dbURL = a.BrowserDownloadURL
-			if a.Digest != nil {
-				digest = *a.Digest
-			}
-		}
-	}
-	if dbURL == "" {
-		return fmt.Errorf("geoip: asset %q not found in release %s", s.dbFilename, release.TagName)
-	}
-	expectedHash := parseSHA256Digest(digest)
-	if expectedHash == "" {
-		return fmt.Errorf("geoip: asset %q missing valid sha256 digest in release %s", s.dbFilename, release.TagName)
-	}
-
-	// 3. Download .db to unique temp file.
-	dbData, err := s.downloader.Download(ctx, dbURL)
-	if err != nil {
-		return fmt.Errorf("geoip: download db: %w", err)
+		return err
 	}
 
 	tmpFile, err := os.CreateTemp(s.cacheDir, s.dbFilename+".tmp.*")
@@ -387,9 +475,11 @@ func (s *Service) UpdateNow() error {
 		os.Remove(tmpPath) // no-op if already renamed
 	}()
 
-	// 4. Verify SHA256 — mandatory.
-	if err := VerifySHA256(tmpPath, expectedHash); err != nil {
-		return err
+	// 4. Verify SHA256 when the source publishes a digest.
+	if expectedHash != "" {
+		if err := VerifySHA256(tmpPath, expectedHash); err != nil {
+			return err
+		}
 	}
 
 	// 5. Atomic rename.
@@ -417,6 +507,14 @@ func (s *Service) reloadReader(path string) error {
 	newReader, err := s.openDB(path)
 	if err != nil {
 		return fmt.Errorf("geoip: open %s: %w", path, err)
+	}
+	if _, ok := newReader.(DetailReader); !ok {
+		log.Printf("[geoip] warning: reader for %s has no detail support; "+
+			"native/broadcast classification will stay unknown", path)
+	} else if d := newReader.(DetailReader).LookupDetail(netip.MustParseAddr("8.8.8.8")); d.Country == "" && d.RegisteredCountry == "" {
+		log.Printf("[geoip] warning: %s carries no ISO country data (likely a routing "+
+			"classification database); native/broadcast will stay unknown. "+
+			"Point RESIN_GEOIP_DB_URL at a real GeoLite2-Country database.", path)
 	}
 	s.mu.Lock()
 	old := s.reader

@@ -1402,3 +1402,50 @@ func TestScheduler_SetSubscriptionEnabled_ReenabledCallbackSkipsAlreadyEnabledSh
 		t.Fatalf("reenabled callback hash = %s, want %s", got[0].Hex(), hRecovered.Hex())
 	}
 }
+
+// Regression: production wires RetryDownloader around DirectDownloader. The
+// decorator must forward the per-subscription User-Agent, otherwise the
+// override silently degrades to the global default even though the
+// DirectDownloader-only tests pass.
+func TestScheduler_UpdateSubscription_UserAgentThroughRetryDownloader(t *testing.T) {
+	subMgr := NewSubscriptionManager()
+	pool := newTestPool(subMgr)
+
+	body := makeSubscriptionJSON(
+		`{"type":"shadowsocks","tag":"ua-retry-node","server":"1.1.1.1","server_port":443,"method":"aes-256-gcm","password":"secret"}`,
+	)
+	const globalUA = "resin-global-default"
+	const subUA = "ClashforWindows/0.20.39"
+
+	seen := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case seen <- r.Header.Get("User-Agent"):
+		default:
+		}
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	sub := subscription.NewSubscription("s1", "TestSub", srv.URL+"/sub", true, false)
+	sub.SetUserAgent(subUA)
+	subMgr.Register(sub)
+
+	direct := netutil.NewDirectDownloader(
+		func() time.Duration { return time.Second },
+		func() string { return globalUA },
+	)
+	// Mirrors the runtime wiring in cmd/resin.
+	downloader := &netutil.RetryDownloader{Direct: direct}
+
+	sched := NewSubscriptionScheduler(SchedulerConfig{
+		SubManager: subMgr,
+		Pool:       pool,
+		Downloader: downloader,
+	})
+	sched.UpdateSubscription(sub)
+
+	if got := <-seen; got != subUA {
+		t.Fatalf("user-agent: got %q, want %q", got, subUA)
+	}
+}

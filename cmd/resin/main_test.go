@@ -1008,3 +1008,41 @@ func TestMarkNodeRemovedDirty_DeletesStaticDynamicAndLatency(t *testing.T) {
 		t.Fatalf("node_latency not deleted: %+v", latencies)
 	}
 }
+
+func TestSeedIPIntelConfig(t *testing.T) {
+	envCfg := &config.EnvConfig{
+		IPIntelProvider: "iplocation",
+		IPIntelTimeout:  5 * time.Second,
+		IPIntelCacheTTL: time.Hour,
+	}
+
+	// Fresh install: env overrides the built-in defaults.
+	fresh := config.NewDefaultRuntimeConfig()
+	seedIPIntelConfig(fresh, envCfg, true)
+	if fresh.IPIntelProvider != "iplocation" ||
+		time.Duration(fresh.IPIntelTimeout) != 5*time.Second ||
+		time.Duration(fresh.IPIntelCacheTTL) != time.Hour {
+		t.Fatalf("fresh seed: %+v", fresh)
+	}
+
+	// Persisted choices win over env.
+	persisted := config.NewDefaultRuntimeConfig()
+	persisted.IPIntelProvider = "proxycheck"
+	persisted.IPIntelTimeout = config.Duration(3 * time.Second)
+	persisted.IPIntelCacheTTL = config.Duration(2 * time.Hour)
+	seedIPIntelConfig(persisted, envCfg, false)
+	if persisted.IPIntelProvider != "proxycheck" ||
+		time.Duration(persisted.IPIntelTimeout) != 3*time.Second ||
+		time.Duration(persisted.IPIntelCacheTTL) != 2*time.Hour {
+		t.Fatalf("persisted seed: %+v", persisted)
+	}
+
+	// Records written before these fields existed get env values.
+	legacy := &config.RuntimeConfig{}
+	seedIPIntelConfig(legacy, envCfg, false)
+	if legacy.IPIntelProvider != "iplocation" ||
+		time.Duration(legacy.IPIntelTimeout) != 5*time.Second ||
+		time.Duration(legacy.IPIntelCacheTTL) != time.Hour {
+		t.Fatalf("legacy seed: %+v", legacy)
+	}
+}

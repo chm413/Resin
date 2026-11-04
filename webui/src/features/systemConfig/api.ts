@@ -20,6 +20,9 @@ const DEFAULT_CONFIG: RuntimeConfig = {
   latency_decay_window: "",
   cache_flush_interval: "",
   cache_flush_dirty_threshold: 0,
+  ip_intel_provider: "none",
+  ip_intel_timeout: "8s",
+  ip_intel_cache_ttl: "24h",
 };
 
 function asNumber(raw: unknown, fallback: number): number {
@@ -79,6 +82,9 @@ function normalizeRuntimeConfig(raw: Partial<RuntimeConfig> | null | undefined):
       raw.cache_flush_dirty_threshold,
       DEFAULT_CONFIG.cache_flush_dirty_threshold,
     ),
+    ip_intel_provider: asString(raw.ip_intel_provider, DEFAULT_CONFIG.ip_intel_provider),
+    ip_intel_timeout: asString(raw.ip_intel_timeout, DEFAULT_CONFIG.ip_intel_timeout),
+    ip_intel_cache_ttl: asString(raw.ip_intel_cache_ttl, DEFAULT_CONFIG.ip_intel_cache_ttl),
   };
 }
 

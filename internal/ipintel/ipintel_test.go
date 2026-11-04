@@ -2,9 +2,11 @@ package ipintel
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -173,5 +175,107 @@ func TestNewProvider(t *testing.T) {
 	}
 	if _, err := NewProvider("bogus", "", time.Second); err == nil {
 		t.Fatal("bogus provider should fail")
+	}
+}
+
+// --- dynamic (hot-updatable) settings ---
+
+func TestService_SettingsHotSwapRebuildsProvider(t *testing.T) {
+	proxy := true
+	first := &fakeProvider{name: "first", v: Verdict{IsProxy: &proxy, Source: "first"}}
+	second := &fakeProvider{name: "second", v: Verdict{IsProxy: &proxy, Source: "second"}}
+
+	var active atomic.Pointer[Settings]
+	active.Store(&Settings{Provider: "first", Timeout: time.Second, CacheTTL: time.Hour})
+	built := map[string]int{}
+	svc := NewService(Config{
+		GeoLookup: func(netip.Addr) (string, string) { return "hk", "hk" },
+		Settings:  func() Settings { return *active.Load() },
+		KeyFor:    func(string) string { return "test-key" },
+		NewProvider: func(name, _ string, _ time.Duration) (Provider, error) {
+			built[name]++
+			switch name {
+			case "first":
+				return first, nil
+			case "second":
+				return second, nil
+			}
+			return nil, fmt.Errorf("unknown provider %q", name)
+		},
+	})
+
+	ip := netip.MustParseAddr("203.0.113.20")
+	if got := svc.Classify(context.Background(), ip); got.ProxySource != "first" {
+		t.Fatalf("source: got %q want first", got.ProxySource)
+	}
+	// Unchanged settings: build once, verdict cached.
+	svc.Classify(context.Background(), ip)
+	if built["first"] != 1 || first.calls != 1 {
+		t.Fatalf("expected one build and one lookup, builds=%v calls=%d", built, first.calls)
+	}
+
+	active.Store(&Settings{Provider: "second", Timeout: time.Second, CacheTTL: time.Hour})
+	if got := svc.Classify(context.Background(), ip); got.ProxySource != "second" {
+		t.Fatalf("after switch: got %q want second", got.ProxySource)
+	}
+	if second.calls != 1 {
+		t.Fatalf("switching must drop the cache and query the new provider, calls=%d", second.calls)
+	}
+	if built["second"] != 1 {
+		t.Fatalf("second provider builds: got %d want 1", built["second"])
+	}
+}
+
+func TestService_SettingsRequiresKeyStaysInactive(t *testing.T) {
+	builds := 0
+	svc := NewService(Config{
+		GeoLookup: func(netip.Addr) (string, string) { return "us", "us" },
+		Settings:  func() Settings { return Settings{Provider: "ipapiis", CacheTTL: time.Hour} },
+		KeyFor:    func(string) string { return "" },
+		NewProvider: func(name, _ string, _ time.Duration) (Provider, error) {
+			builds++
+			return &fakeProvider{name: name}, nil
+		},
+	})
+
+	res := svc.Classify(context.Background(), netip.MustParseAddr("203.0.113.21"))
+	if res.ProxyFlag != ProxyUnknown {
+		t.Fatalf("proxy flag: got %d want unknown", res.ProxyFlag)
+	}
+	if res.Type != TypeNative {
+		t.Fatalf("type: got %q want native", res.Type)
+	}
+	if builds != 0 {
+		t.Fatalf("provider must not be built without a key, builds=%d", builds)
+	}
+	st := svc.Status()
+	if st.Provider != "ipapiis" || st.Active || st.Error == "" {
+		t.Fatalf("unexpected status: %+v", st)
+	}
+	if svc.ProviderName() != "ipapiis" {
+		t.Fatalf("provider name: got %q", svc.ProviderName())
+	}
+}
+
+func TestService_SettingsNoneDisablesProvider(t *testing.T) {
+	builds := 0
+	svc := NewService(Config{
+		GeoLookup: func(netip.Addr) (string, string) { return "hk", "us" },
+		Settings:  func() Settings { return Settings{Provider: "none"} },
+		KeyFor:    func(string) string { return "k" },
+		NewProvider: func(name, _ string, _ time.Duration) (Provider, error) {
+			builds++
+			return &fakeProvider{name: name}, nil
+		},
+	})
+	res := svc.Classify(context.Background(), netip.MustParseAddr("203.0.113.22"))
+	if res.Type != TypeBroadcast {
+		t.Fatalf("type: got %q want broadcast", res.Type)
+	}
+	if builds != 0 {
+		t.Fatalf("provider must not be built for none, builds=%d", builds)
+	}
+	if st := svc.Status(); st.Active || st.Provider != "none" {
+		t.Fatalf("unexpected status: %+v", st)
 	}
 }

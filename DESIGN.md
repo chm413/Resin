@@ -1076,7 +1076,10 @@ Resin 需要做实事与历史的统计数据，用于 Dashboard 展示。
   "p2c_latency_window": "10m",
   "latency_decay_window": "10m",
   "cache_flush_interval": "5m",
-  "cache_flush_dirty_threshold": 1000
+  "cache_flush_dirty_threshold": 1000,
+  "ip_intel_provider": "none",
+  "ip_intel_timeout": "8s",
+  "ip_intel_cache_ttl": "24h"
 }
 ```
 
@@ -1103,7 +1106,10 @@ Resin 需要做实事与历史的统计数据，用于 Dashboard 展示。
   "p2c_latency_window": "10m",
   "latency_decay_window": "10m",
   "cache_flush_interval": "5m",
-  "cache_flush_dirty_threshold": 1000
+  "cache_flush_dirty_threshold": 1000,
+  "ip_intel_provider": "none",
+  "ip_intel_timeout": "8s",
+  "ip_intel_cache_ttl": "24h"
 }
 ```
 
@@ -1139,6 +1145,8 @@ Body（partial patch 示例）：
 
 * duration 字段必须可解析。
 * `latency_test_url` 必须是 `http/https` 绝对 URL。
+* `ip_intel_provider` 必须是受支持枚举；需要 Key 的数据源在环境变量未提供对应 Key 时拒绝切换（返回 `400`，提示应设置的环境变量名）。
+* `ip_intel_timeout`、`ip_intel_cache_ttl` 必须为正 duration。切换数据源会重建 Provider 并清空该数据源的查询缓存，立即生效、无需重启。API Key 不属于运行时配置，只能通过环境变量提供。
 
 错误码映射（最小集）：
 
@@ -2338,6 +2346,8 @@ GeoIP 与订阅的下载都有错误重试的需求。
 * `RESIN_MAX_LATENCY_TABLE_ENTRIES`：每个节点延迟表中“普通站点 LRU 区”的最大表项数。默认 12，最大 32（超限启动失败）。
 * `RESIN_PROBE_CONCURRENCY`：节点探测的最大并发数量。默认 1000，最大 10000（超限启动失败）。
 * `RESIN_GEOIP_UPDATE_SCHEDULE`：GeoIP 数据库自动更新的 Cron 表达式。默认 "0 7 * * *"。
+* `RESIN_GEOIP_DB_URL`：GeoIP 数据库下载直链。默认指向 GeoLite2-Country（含 `country` 与 `registered_country`）。**必须使用真实地理库**：部分“路由分类库”（如 MetaCubeX `country.mmdb`）把 `country.iso_code` 覆写成 `CLOUDFLARE`/`TOR` 等分类标签且不含 `registered_country`，会导致原生/广播判定永远为 unknown、区域字段被污染。设置该项后不再调用 GitHub Release API。
+* `RESIN_GEOIP_DB_DIGEST`：可选，`sha256:<64位十六进制>`。设置后对上述直链下载做完整性校验；不设置则仅依赖 HTTPS 传输安全。
 * `RESIN_DEFAULT_PLATFORM_STICKY_TTL`：默认平台粘性会话时长。默认 "168h"。
 * `RESIN_DEFAULT_PLATFORM_REGEX_FILTERS`：默认平台节点标签过滤规则（JSON 字符串数组）。默认 `[]`。
 * `RESIN_DEFAULT_PLATFORM_REGION_FILTERS`：默认平台地区过滤器（JSON 字符串数组，小写 ISO 3166-1 alpha-2）。默认 `[]`。
@@ -2347,10 +2357,11 @@ GeoIP 与订阅的下载都有错误重试的需求。
 * `RESIN_DEFAULT_PLATFORM_ALLOCATION_POLICY`：默认平台分配策略。枚举：`BALANCED|PREFER_LOW_LATENCY|PREFER_IDLE_IP`。默认 `BALANCED`。
 * `RESIN_PROBE_TIMEOUT`：单次探测请求超时。默认 "15s"。
 * `RESIN_RESOURCE_FETCH_TIMEOUT`：资源下载（订阅/GeoIP）单次尝试超时。默认 "30s"。
-* `RESIN_IP_INTEL_PROVIDER`：出口 IP 代理标注的数据源。枚举：`none|ipapiis|ipinfo|proxycheck|iplocation`。默认 `none`（仅本地判定原生/广播，无外部请求）。`iplocation` 为网页抓取实现，无需 Key，默认关闭。
-* `RESIN_IP_INTEL_API_KEY`：上述数据源的 API Key；`none`、`iplocation` 以外的取值必填。
-* `RESIN_IP_INTEL_TIMEOUT`：单次 IP 情报查询超时。默认 "8s"。
-* `RESIN_IP_INTEL_CACHE_TTL`：同一出口 IP 的查询结果缓存时长。默认 "24h"。
+* `RESIN_IP_INTEL_PROVIDER`：出口 IP 代理标注数据源的**初始值**。后续以运行时配置 `ip_intel_provider` 为准（WebUI「出口 IP 情报」或 `PATCH /system/config` 可改，热生效）。枚举：`none|ipapiis|ipinfo|proxycheck|iplocation`。默认 `none`（仅本地判定原生/广播，无外部请求）。`iplocation` 为网页抓取实现，无需 Key，默认关闭。仅当数据库无持久化配置或该字段为空时，此环境变量才作为生效值。
+* `RESIN_IP_INTEL_API_KEY`：所有数据源共用的 API Key；`none`、`iplocation` 以外的取值必填。
+* `RESIN_IP_INTEL_API_KEY_<PROVIDER>`：按数据源单独配置的 Key（如 `RESIN_IP_INTEL_API_KEY_PROXYCHECK`、`RESIN_IP_INTEL_API_KEY_IPAPIIS`），优先于共用 Key，便于运行时切换数据源而无需重启。API Key 不进入运行时配置、不落库、不出现在任何 API 响应中。
+* `RESIN_IP_INTEL_TIMEOUT`：单次 IP 情报查询超时的初始值（运行时字段 `ip_intel_timeout` 可改）。默认 "8s"。
+* `RESIN_IP_INTEL_CACHE_TTL`：同一出口 IP 查询结果缓存时长的初始值（运行时字段 `ip_intel_cache_ttl` 可改）。默认 "24h"。
 * `RESIN_NODE_DNS_UPSTREAMS`：Resin 托管节点域名解析上游，JSON 字符串数组。默认值为 `["https://doh.pub/dns-query","https://dns.alidns.com/dns-query","tls://223.5.5.5?sni=dns.alidns.com","local"]`；设置后完全按数组顺序作为 failover 链。仅作用于内部 sing-box builder 解析节点域名，不影响订阅下载、GeoIP 下载等其他资源下载路径。
   * 支持：`local`、`udp://host[:port]`、`tcp://host[:port]`、`tls://host[:port]?sni=name`、`quic://host[:port]?sni=name`、`https://host[:port][/path]?sni=name&bootstrap=local`、`h3://host[:port][/path]?sni=name&bootstrap=local`。
   * 默认端口由传输类型决定：UDP/TCP 为 53，DoT/DoQ 为 853，DoH/H3 为 443；DoH/H3 默认路径为 `/dns-query`。

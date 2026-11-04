@@ -3,6 +3,8 @@ package netutil
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -261,5 +263,91 @@ func TestRetryDownloader_ProxyAttemptTimeoutStillApplies(t *testing.T) {
 	}
 	if pickerCalls != 2 || proxyCalls != 2 {
 		t.Fatalf("expected two timed attempts, got picker=%d proxy=%d", pickerCalls, proxyCalls)
+	}
+}
+
+// The production subscription path wraps DirectDownloader in RetryDownloader.
+// Before this test existed, the decorator did not implement
+// UserAgentDownloader, so per-subscription UA silently degraded to the global
+// default. Keep these cases to lock the behavior down.
+
+func TestRetryDownloader_DownloadWithUserAgent_DirectPath(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("User-Agent"))
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	direct := NewDirectDownloader(
+		func() time.Duration { return time.Second },
+		func() string { return "global-ua" },
+	)
+	r := &RetryDownloader{Direct: direct}
+
+	if _, err := r.DownloadWithUserAgent(context.Background(), srv.URL, "sub-ua"); err != nil {
+		t.Fatalf("download with ua: %v", err)
+	}
+	if len(got) != 1 || got[0] != "sub-ua" {
+		t.Fatalf("user-agent: got %v, want [sub-ua]", got)
+	}
+
+	// Empty override must fall back to the downloader's default.
+	if _, err := r.DownloadWithUserAgent(context.Background(), srv.URL, ""); err != nil {
+		t.Fatalf("download with empty ua: %v", err)
+	}
+	if len(got) != 2 || got[1] != "global-ua" {
+		t.Fatalf("fallback user-agent: got %v", got)
+	}
+}
+
+func TestRetryDownloader_DownloadWithUserAgent_ProxyRetryKeepsUA(t *testing.T) {
+	var gotUA string
+	r := &RetryDownloader{
+		Direct: downloaderFunc(func(_ context.Context, url string) ([]byte, error) {
+			return nil, &HTTPStatusError{StatusCode: http.StatusServiceUnavailable, URL: url}
+		}),
+		NodePicker: func(_ string) (node.Hash, error) {
+			return node.HashFromRawOptions([]byte(`{"id":"ua-retry-node"}`)), nil
+		},
+		ProxyFetchWithUserAgent: func(_ context.Context, _ node.Hash, _ string, userAgent string) ([]byte, error) {
+			gotUA = userAgent
+			return []byte("proxy-body"), nil
+		},
+	}
+
+	body, err := r.DownloadWithUserAgent(context.Background(), "https://example.com/sub", "clash-verge/v2.0")
+	if err != nil {
+		t.Fatalf("proxy retry: %v", err)
+	}
+	if string(body) != "proxy-body" {
+		t.Fatalf("body: got %q", body)
+	}
+	if gotUA != "clash-verge/v2.0" {
+		t.Fatalf("proxy retry user-agent: got %q, want clash-verge/v2.0", gotUA)
+	}
+}
+
+func TestRetryDownloader_LegacyProxyFetchStillWorks(t *testing.T) {
+	called := false
+	r := &RetryDownloader{
+		Direct: downloaderFunc(func(_ context.Context, url string) ([]byte, error) {
+			return nil, &HTTPStatusError{StatusCode: http.StatusBadGateway, URL: url}
+		}),
+		NodePicker: func(_ string) (node.Hash, error) {
+			return node.HashFromRawOptions([]byte(`{"id":"legacy-node"}`)), nil
+		},
+		ProxyFetch: func(_ context.Context, _ node.Hash, _ string) ([]byte, error) {
+			called = true
+			return []byte("legacy"), nil
+		},
+	}
+
+	body, err := r.DownloadWithUserAgent(context.Background(), "https://example.com", "ignored-ua")
+	if err != nil {
+		t.Fatalf("legacy proxy fetch: %v", err)
+	}
+	if !called || string(body) != "legacy" {
+		t.Fatalf("legacy ProxyFetch not used: called=%v body=%q", called, body)
 	}
 }

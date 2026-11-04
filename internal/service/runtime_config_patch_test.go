@@ -427,3 +427,57 @@ func TestPatchRuntimeConfig_LatencyTestURLAutoAddsAuthority(t *testing.T) {
 		t.Fatalf("expected gstatic.com to be auto-added, got %v", updated.LatencyAuthorities)
 	}
 }
+
+func TestPatchRuntimeConfig_IPIntelProviderSelection(t *testing.T) {
+	h := newPatchHarness(t)
+	h.cp.EnvCfg = &config.EnvConfig{IPIntelProvider: "none"}
+
+	// A keyless provider is selectable and hot-applies.
+	updated, err := h.cp.PatchRuntimeConfig([]byte(
+		`{"ip_intel_provider":"iplocation","ip_intel_timeout":"5s","ip_intel_cache_ttl":"12h"}`,
+	))
+	if err != nil {
+		t.Fatalf("patch iplocation: %v", err)
+	}
+	if updated.IPIntelProvider != "iplocation" ||
+		time.Duration(updated.IPIntelTimeout) != 5*time.Second ||
+		time.Duration(updated.IPIntelCacheTTL) != 12*time.Hour {
+		t.Fatalf("unexpected config: %+v", updated)
+	}
+	if got := h.runtimeCfg.Load().IPIntelProvider; got != "iplocation" {
+		t.Fatalf("atomic pointer not updated: %q", got)
+	}
+
+	// A provider that needs a key is rejected while env has none.
+	if _, err := h.cp.PatchRuntimeConfig([]byte(`{"ip_intel_provider":"ipapiis"}`)); err == nil {
+		t.Fatal("expected rejection when the provider has no API key")
+	}
+	if got := h.runtimeCfg.Load().IPIntelProvider; got != "iplocation" {
+		t.Fatalf("rejected patch must not apply, got %q", got)
+	}
+
+	// ...and accepted once the per-provider key exists.
+	h.cp.EnvCfg.IPIntelAPIKeys = map[string]string{"ipapiis": "k"}
+	if _, err := h.cp.PatchRuntimeConfig([]byte(`{"ip_intel_provider":"ipapiis"}`)); err != nil {
+		t.Fatalf("patch ipapiis with key: %v", err)
+	}
+
+	// Unknown providers and non-positive durations are rejected.
+	if _, err := h.cp.PatchRuntimeConfig([]byte(`{"ip_intel_provider":"bogus"}`)); err == nil {
+		t.Fatal("expected rejection for unknown provider")
+	}
+	if _, err := h.cp.PatchRuntimeConfig([]byte(`{"ip_intel_timeout":"0s"}`)); err == nil {
+		t.Fatal("expected rejection for zero timeout")
+	}
+	if _, err := h.cp.PatchRuntimeConfig([]byte(`{"ip_intel_cache_ttl":"-1h"}`)); err == nil {
+		t.Fatal("expected rejection for negative cache TTL")
+	}
+
+	// Empty string normalizes to "none".
+	if _, err := h.cp.PatchRuntimeConfig([]byte(`{"ip_intel_provider":""}`)); err != nil {
+		t.Fatalf("patch empty provider: %v", err)
+	}
+	if got := h.runtimeCfg.Load().IPIntelProvider; got != "none" {
+		t.Fatalf("empty provider should normalize to none, got %q", got)
+	}
+}

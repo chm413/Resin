@@ -17,15 +17,26 @@ type RetryDownloader struct {
 	ProxyAttemptTimeout time.Duration
 	NodePicker          func(target string) (node.Hash, error)
 	ProxyFetch          func(ctx context.Context, hash node.Hash, url string) ([]byte, error)
+	// ProxyFetchWithUserAgent is the User-Agent-aware variant of ProxyFetch.
+	// When set it is preferred, so a per-subscription User-Agent survives proxy
+	// retries instead of degrading to the global default.
+	ProxyFetchWithUserAgent func(ctx context.Context, hash node.Hash, url, userAgent string) ([]byte, error)
 }
 
 // Download attempts direct download first, then falls back to proxy retries.
 func (r *RetryDownloader) Download(ctx context.Context, url string) ([]byte, error) {
+	return r.DownloadWithUserAgent(ctx, url, "")
+}
+
+// DownloadWithUserAgent is Download with a per-request User-Agent override.
+// The override applies to both the direct attempt and proxy retries; an empty
+// userAgent keeps each layer's default behavior.
+func (r *RetryDownloader) DownloadWithUserAgent(ctx context.Context, url, userAgent string) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	body, err := r.Direct.Download(ctx, url)
+	body, err := r.directDownload(ctx, url, userAgent)
 	if err == nil {
 		return body, nil
 	}
@@ -34,7 +45,7 @@ func (r *RetryDownloader) Download(ctx context.Context, url string) ([]byte, err
 		return nil, err
 	}
 
-	if r.NodePicker == nil || r.ProxyFetch == nil {
+	if r.NodePicker == nil || (r.ProxyFetch == nil && r.ProxyFetchWithUserAgent == nil) {
 		return nil, err
 	}
 
@@ -61,7 +72,7 @@ func (r *RetryDownloader) Download(ctx context.Context, url string) ([]byte, err
 		if attemptTimeout > 0 {
 			attemptCtx, cancel = context.WithTimeout(ctx, attemptTimeout)
 		}
-		body, fetchErr := r.ProxyFetch(attemptCtx, hash, url)
+		body, fetchErr := r.proxyFetch(attemptCtx, hash, url, userAgent)
 		cancel()
 		if fetchErr == nil {
 			return body, nil
@@ -69,6 +80,24 @@ func (r *RetryDownloader) Download(ctx context.Context, url string) ([]byte, err
 	}
 
 	return nil, err
+}
+
+// directDownload forwards the User-Agent when the wrapped downloader supports
+// per-request overrides.
+func (r *RetryDownloader) directDownload(ctx context.Context, url, userAgent string) ([]byte, error) {
+	if userAgent != "" {
+		if d, ok := r.Direct.(UserAgentDownloader); ok {
+			return d.DownloadWithUserAgent(ctx, url, userAgent)
+		}
+	}
+	return r.Direct.Download(ctx, url)
+}
+
+func (r *RetryDownloader) proxyFetch(ctx context.Context, hash node.Hash, url, userAgent string) ([]byte, error) {
+	if r.ProxyFetchWithUserAgent != nil {
+		return r.ProxyFetchWithUserAgent(ctx, hash, url, userAgent)
+	}
+	return r.ProxyFetch(ctx, hash, url)
 }
 
 func shouldRetryViaProxy(err error) bool {

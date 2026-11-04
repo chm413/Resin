@@ -156,6 +156,15 @@ Note: Once enabled, requests without authentication information are rejected ins
   "广播 IP：注册国 {{registered}} 与落地国 {{observed}} 不一致":
     "Broadcast IP: registered {{registered}} differs from observed {{observed}}",
   "IP 类型未知（GeoIP 数据缺失）": "IP type unknown (GeoIP data missing)",
+  "出口 IP 情报": "Egress IP Intelligence",
+  "出口 IP 查询数据源": "Egress IP lookup source",
+  "查询超时": "Lookup timeout",
+  "查询结果缓存有效期": "Lookup result cache TTL",
+  "不查询（仅本地判定原生/广播）": "No lookup (local native/broadcast only)",
+  "iplocation.net（网页抓取）": "iplocation.net (scraped page)",
+  "未配置 API Key": "No API key configured",
+  "仅影响代理/风险标注；原生与广播判定始终使用本地 GeoIP 库。切换后立即生效，无需重启；已有节点需重新探测后才更新标注。API Key 只能通过环境变量配置。":
+    "Only affects proxy/risk annotation; native vs broadcast always uses the local GeoIP database. Changes apply immediately, but existing nodes update only after their next egress probe. API keys can only be set via environment variables.",
   "未启用或未获取代理标注": "Proxy annotation not enabled or not available",
   "已标注为代理 IP（{{kind}}，来源 {{source}}）":
     "Flagged as proxy ({{kind}}, source {{source}})",

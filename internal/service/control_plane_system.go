@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Resinat/Resin/internal/config"
 	"github.com/Resinat/Resin/internal/geoip"
+	"github.com/Resinat/Resin/internal/ipintel"
 	"github.com/Resinat/Resin/internal/netutil"
 	"github.com/Resinat/Resin/internal/probe"
 	"github.com/Resinat/Resin/internal/proxy"
@@ -89,6 +91,10 @@ var runtimeConfigAllowedFields = map[string]bool{
 	"latency_decay_window":                     true,
 	"cache_flush_interval":                     true,
 	"cache_flush_dirty_threshold":              true,
+	// Hot-updatable so switching the reputation source needs no restart.
+	"ip_intel_provider":  true,
+	"ip_intel_timeout":   true,
+	"ip_intel_cache_ttl": true,
 }
 
 var platformPatchAllowedFields = map[string]bool{
@@ -167,6 +173,9 @@ func (s *ControlPlaneService) PatchRuntimeConfig(patchJSON json.RawMessage) (*co
 	if err := validateRuntimeConfig(newCfg); err != nil {
 		return nil, err
 	}
+	if err := s.validateIPIntelConfig(newCfg); err != nil {
+		return nil, err
+	}
 
 	// On process start, initialize local configVersion from persisted state
 	// so PATCH keeps monotonically increasing versions across restarts.
@@ -191,6 +200,44 @@ func (s *ControlPlaneService) PatchRuntimeConfig(patchJSON json.RawMessage) (*co
 	s.configVersion = newVersion
 
 	return newCfg, nil
+}
+
+// validateIPIntelConfig checks the runtime-selectable IP intelligence
+// settings. API keys are not part of the runtime config, so a provider that
+// needs one is only selectable when the matching env var is present.
+func (s *ControlPlaneService) validateIPIntelConfig(cfg *config.RuntimeConfig) *ServiceError {
+	name := strings.ToLower(strings.TrimSpace(cfg.IPIntelProvider))
+	if name == "" {
+		name = ipintel.ProviderNone
+	}
+	if !slices.Contains(ipintel.SupportedProviders, name) {
+		return invalidArg(fmt.Sprintf(
+			"ip_intel_provider: %q is not supported (allowed: %s)",
+			cfg.IPIntelProvider, strings.Join(ipintel.SupportedProviders, ", "),
+		))
+	}
+	cfg.IPIntelProvider = name
+	if time.Duration(cfg.IPIntelTimeout) <= 0 {
+		return invalidArg("ip_intel_timeout: must be positive")
+	}
+	if time.Duration(cfg.IPIntelCacheTTL) <= 0 {
+		return invalidArg("ip_intel_cache_ttl: must be positive")
+	}
+	if ipintel.RequiresAPIKey(name) {
+		if s.EnvCfg == nil || s.EnvCfg.IPIntelKeyFor(name) == "" {
+			return invalidArg(fmt.Sprintf(
+				"ip_intel_provider: %q requires an API key; set %s (or RESIN_IP_INTEL_API_KEY) and restart before selecting it",
+				name, ipIntelAPIKeyEnvVar(name),
+			))
+		}
+	}
+	return nil
+}
+
+// ipIntelAPIKeyEnvVar names the per-provider API key variable, matching the
+// loader in internal/config.
+func ipIntelAPIKeyEnvVar(provider string) string {
+	return "RESIN_IP_INTEL_API_KEY_" + strings.ToUpper(strings.TrimSpace(provider))
 }
 
 func validateRuntimeConfig(cfg *config.RuntimeConfig) *ServiceError {

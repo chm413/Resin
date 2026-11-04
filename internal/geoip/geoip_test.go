@@ -575,3 +575,134 @@ func TestParseSHA256Digest(t *testing.T) {
 		}
 	}
 }
+
+// --- ISO code hardening & direct-URL download ---
+
+func TestNormalizeISOCode(t *testing.T) {
+	cases := map[string]string{
+		"US":  "us",
+		"hk":  "hk",
+		" CN": "cn",
+		// Routing-classification labels must not leak into region filters.
+		"CLOUDFLARE": "",
+		"TOR":        "",
+		"GOOGLE":     "",
+		"USA":        "",
+		"u1":         "",
+		"":           "",
+	}
+	for in, want := range cases {
+		if got := normalizeISOCode(in); got != want {
+			t.Errorf("normalizeISOCode(%q): got %q want %q", in, got, want)
+		}
+	}
+}
+
+func TestUpdateNow_DirectURL(t *testing.T) {
+	dir := t.TempDir()
+	dbContent := []byte("direct-db-content")
+	const url = "https://example.com/GeoLite2-Country.mmdb"
+
+	dl := &mockDownloader{responses: map[string][]byte{url: dbContent}}
+	s := NewService(ServiceConfig{
+		CacheDir:   dir,
+		DBFilename: "country.mmdb",
+		Downloader: dl,
+		OpenDB:     NoOpOpen,
+		DBURL:      url,
+	})
+
+	if err := s.UpdateNow(); err != nil {
+		t.Fatalf("UpdateNow: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "country.mmdb"))
+	if err != nil {
+		t.Fatalf("read db: %v", err)
+	}
+	if string(got) != string(dbContent) {
+		t.Fatalf("db content: got %q", got)
+	}
+	// Direct mode must not touch the GitHub release API.
+	if len(dl.calls) != 1 || dl.calls[0] != url {
+		t.Fatalf("downloads: got %v, want [%s]", dl.calls, url)
+	}
+}
+
+func TestUpdateNow_DirectURLDigestEnforced(t *testing.T) {
+	dir := t.TempDir()
+	dbContent := []byte("direct-db-content")
+	const url = "https://example.com/GeoLite2-Country.mmdb"
+
+	dl := &mockDownloader{responses: map[string][]byte{url: dbContent}}
+	s := NewService(ServiceConfig{
+		CacheDir:   dir,
+		DBFilename: "country.mmdb",
+		Downloader: dl,
+		OpenDB:     NoOpOpen,
+		DBURL:      url,
+		DBDigest:   "sha256:" + strings.Repeat("0", 64),
+	})
+
+	if err := s.UpdateNow(); err == nil {
+		t.Fatal("expected digest mismatch error")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "country.mmdb")); !os.IsNotExist(err) {
+		t.Fatalf("mismatched download must not replace the db, stat err=%v", err)
+	}
+}
+
+func TestGeoIPStart_NoGeoDataTriggersCorrectiveUpdate(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "geoip.db")
+	if err := os.WriteFile(dbPath, []byte("classification-db"), 0o644); err != nil {
+		t.Fatalf("write db: %v", err)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(dbPath, old, old); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+
+	dl := &notifyDownloader{called: make(chan struct{}, 1)}
+	s := NewService(ServiceConfig{
+		CacheDir:   dir,
+		DBFilename: "geoip.db",
+		OpenDB:     NoOpOpen, // no DetailReader → carries no country data
+		Downloader: dl,
+	})
+	defer s.Stop()
+
+	if err := s.Start(); err != nil {
+		t.Fatalf("Start() error: %v", err)
+	}
+	select {
+	case <-dl.called:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected a corrective background update for a database without geo data")
+	}
+}
+
+func TestGeoIPStart_NoGeoDataRespectsCooldown(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "geoip.db")
+	if err := os.WriteFile(dbPath, []byte("classification-db"), 0o644); err != nil {
+		t.Fatalf("write db: %v", err)
+	}
+
+	dl := &notifyDownloader{called: make(chan struct{}, 1)}
+	s := NewService(ServiceConfig{
+		CacheDir:   dir,
+		DBFilename: "geoip.db",
+		OpenDB:     NoOpOpen,
+		Downloader: dl,
+	})
+	defer s.Stop()
+
+	if err := s.Start(); err != nil {
+		t.Fatalf("Start() error: %v", err)
+	}
+	select {
+	case <-dl.called:
+		t.Fatal("freshly written database must not trigger a download on every restart")
+	case <-time.After(300 * time.Millisecond):
+	}
+}

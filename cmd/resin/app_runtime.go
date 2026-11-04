@@ -96,7 +96,7 @@ func newResinApp(envCfg *config.EnvConfig, engine *state.StateEngine) (*resinApp
 		envCfg:     envCfg,
 		runtimeCfg: &atomic.Pointer[config.RuntimeConfig]{},
 	}
-	app.runtimeCfg.Store(loadRuntimeConfig(engine))
+	app.runtimeCfg.Store(loadRuntimeConfig(engine, envCfg))
 	if err := ensureDefaultAccountHeaderRule(engine); err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (a *resinApp) initTopologyRuntime(engine *state.StateEngine) (*netutil.Retr
 	retryDL := &netutil.RetryDownloader{Direct: direct}
 
 	// Phase 2: Construct GeoIP service (start after retry downloader wiring).
-	a.geoSvc = newGeoIPService(a.envCfg.CacheDir, a.envCfg.GeoIPUpdateSchedule, retryDL)
+	a.geoSvc = newGeoIPService(a.envCfg, a.envCfg.CacheDir, a.envCfg.GeoIPUpdateSchedule, retryDL)
 
 	// Phase 3: Topology (pool, probe, scheduler).
 	topoRuntime, err := newTopologyRuntime(
@@ -230,6 +230,15 @@ func (a *resinApp) wireRetryDownloader(retryDL *netutil.RetryDownloader) {
 	}
 	retryDL.ProxyFetch = func(ctx context.Context, hash node.Hash, url string) ([]byte, error) {
 		body, _, err := a.topoRuntime.outboundMgr.FetchWithUserAgent(ctx, hash, url, currentDownloadUserAgent())
+		return body, err
+	}
+	// Same call, but the per-subscription User-Agent wins over the global
+	// default so proxy retries do not silently change the request identity.
+	retryDL.ProxyFetchWithUserAgent = func(ctx context.Context, hash node.Hash, url, userAgent string) ([]byte, error) {
+		if userAgent == "" {
+			userAgent = currentDownloadUserAgent()
+		}
+		body, _, err := a.topoRuntime.outboundMgr.FetchWithUserAgent(ctx, hash, url, userAgent)
 		return body, err
 	}
 	log.Println("RetryDownloader wiring complete")

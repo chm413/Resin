@@ -77,17 +77,44 @@ func supportsANSIColorOnStderr() bool {
 	return (stat.Mode() & os.ModeCharDevice) != 0
 }
 
-func loadRuntimeConfig(engine *state.StateEngine) *config.RuntimeConfig {
+// loadRuntimeConfig loads the persisted runtime config. Environment variables
+// seed the IP-intelligence fields when the persisted record predates them (or
+// when no record exists at all); once the operator changes them through the
+// API/UI the persisted values win.
+func loadRuntimeConfig(engine *state.StateEngine, envCfg *config.EnvConfig) *config.RuntimeConfig {
 	runtimeCfg, ver, err := engine.GetSystemConfig()
 	if err != nil {
 		fatalf("load system config: %v", err)
 	}
 	if runtimeCfg == nil {
 		log.Println("No persisted runtime config found, using defaults")
-		return config.NewDefaultRuntimeConfig()
+		runtimeCfg = config.NewDefaultRuntimeConfig()
+		// Fresh install: env is the only source, so apply it unconditionally.
+		seedIPIntelConfig(runtimeCfg, envCfg, true)
+		return runtimeCfg
 	}
 	log.Printf("Loaded persisted runtime config (version %d)", ver)
+	// Existing install: env only fills fields the record predates.
+	seedIPIntelConfig(runtimeCfg, envCfg, false)
 	return runtimeCfg
+}
+
+// seedIPIntelConfig fills IP-intelligence settings from the environment. With
+// force=true every field is overwritten (fresh install); otherwise only
+// zero-valued fields are filled, so persisted choices keep priority.
+func seedIPIntelConfig(cfg *config.RuntimeConfig, envCfg *config.EnvConfig, force bool) {
+	if cfg == nil || envCfg == nil {
+		return
+	}
+	if force || strings.TrimSpace(cfg.IPIntelProvider) == "" {
+		cfg.IPIntelProvider = envCfg.IPIntelProvider
+	}
+	if force || time.Duration(cfg.IPIntelTimeout) <= 0 {
+		cfg.IPIntelTimeout = config.Duration(envCfg.IPIntelTimeout)
+	}
+	if force || time.Duration(cfg.IPIntelCacheTTL) <= 0 {
+		cfg.IPIntelCacheTTL = config.Duration(envCfg.IPIntelCacheTTL)
+	}
 }
 
 func newDirectDownloader(
@@ -180,6 +207,7 @@ func realtimeCapacity(retentionSec, intervalSec int) int {
 }
 
 func newGeoIPService(
+	envCfg *config.EnvConfig,
 	cacheDir string,
 	updateSchedule string,
 	downloader netutil.Downloader,
@@ -189,6 +217,8 @@ func newGeoIPService(
 		UpdateSchedule: updateSchedule,
 		Downloader:     downloader,
 		OpenDB:         geoip.MMDBOpen,
+		DBURL:          envCfg.GeoIPDBURL,
+		DBDigest:       envCfg.GeoIPDBDigest,
 	})
 	return geoSvc
 }
@@ -248,20 +278,27 @@ func newTopologyRuntime(
 	}
 	outboundMgr := outbound.NewOutboundManager(pool, singboxBuilder)
 
-	ipProvider, err := ipintel.NewProvider(envCfg.IPIntelProvider, envCfg.IPIntelAPIKey, envCfg.IPIntelTimeout)
-	if err != nil {
-		return nil, fmt.Errorf("ip intelligence provider: %w", err)
-	}
 	ipIntelSvc := ipintel.NewService(ipintel.Config{
 		GeoLookup: func(ip netip.Addr) (string, string) {
 			d := geoSvc.LookupDetail(ip)
 			return d.Country, d.RegisteredCountry
 		},
-		Provider: ipProvider,
-		CacheTTL: envCfg.IPIntelCacheTTL,
+		// Provider/TTL/timeout live in the runtime config so they can be
+		// changed from the UI without a restart. API keys stay in env only.
+		Settings: func() ipintel.Settings {
+			cfg := runtimeConfigSnapshot(runtimeCfg)
+			return ipintel.Settings{
+				Provider: cfg.IPIntelProvider,
+				Timeout:  time.Duration(cfg.IPIntelTimeout),
+				CacheTTL: time.Duration(cfg.IPIntelCacheTTL),
+			}
+		},
+		KeyFor: envCfg.IPIntelKeyFor,
 	})
-	if ipProvider != nil {
-		log.Printf("IP intelligence: provider %s enabled (cache TTL %s)", ipProvider.Name(), envCfg.IPIntelCacheTTL)
+	if st := ipIntelSvc.Status(); st.Active {
+		log.Printf("IP intelligence: provider %s enabled (cache TTL %s)", st.Provider, st.CacheTTL)
+	} else if st.Provider != "" && st.Provider != ipintel.ProviderNone {
+		log.Printf("IP intelligence: provider %s configured but inactive: %s", st.Provider, st.Error)
 	} else {
 		log.Println("IP intelligence: reputation provider disabled, native/broadcast only")
 	}

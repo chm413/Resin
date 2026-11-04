@@ -1,6 +1,10 @@
 package config
 
-import "time"
+import (
+	"time"
+
+	"github.com/Resinat/Resin/internal/ipintel"
+)
 
 // RuntimeConfig holds all hot-updatable global settings.
 // These are persisted in the database and served via GET /system/config.
@@ -30,6 +34,14 @@ type RuntimeConfig struct {
 	// Persistence
 	CacheFlushInterval       Duration `json:"cache_flush_interval"`
 	CacheFlushDirtyThreshold int      `json:"cache_flush_dirty_threshold"`
+
+	// Egress IP intelligence.
+	// Provider selects the reputation data source; "none" keeps only the local
+	// native/broadcast heuristic. Hot-updatable: changes apply without restart.
+	// The API key never lives here — it is read from the environment.
+	IPIntelProvider string   `json:"ip_intel_provider"`
+	IPIntelTimeout  Duration `json:"ip_intel_timeout"`
+	IPIntelCacheTTL Duration `json:"ip_intel_cache_ttl"`
 }
 
 // NewDefaultRuntimeConfig returns a RuntimeConfig populated with the default
@@ -56,5 +68,9 @@ func NewDefaultRuntimeConfig() *RuntimeConfig {
 
 		CacheFlushInterval:       Duration(5 * time.Minute),
 		CacheFlushDirtyThreshold: 1000,
+
+		IPIntelProvider: "none",
+		IPIntelTimeout:  Duration(ipintel.DefaultTimeout),
+		IPIntelCacheTTL: Duration(24 * time.Hour),
 	}
 }
