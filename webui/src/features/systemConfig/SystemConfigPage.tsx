@@ -722,14 +722,14 @@ export function SystemConfigPage() {
                           option.value === "none" || ipIntelProvidersWithKey.includes(option.value);
                         return (
                           <option key={option.value} value={option.value} disabled={!usable}>
-                            {usable ? t(option.label) : `${t(option.label)} — ${t("未配置 API Key")}`}
+                            {usable ? t(option.label) : `${t(option.label)} — ${t("未配置密钥")}`}
                           </option>
                         );
                       })}
                     </Select>
                     <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
                       {t(
-                        "决定 ip_type 网络类型（数据中心/CDN/ISP/住宅等）与代理标注的数据来源；关闭后两者均为未知。切换后立即生效，已有节点需重新探测才更新。API Key 只能通过环境变量配置。",
+                        "决定网络类型（数据中心/CDN/ISP/住宅等）与代理标注的数据来源；关闭后两者均为未知。切换后立即生效，已有节点需重新探测才更新。密钥只能通过环境变量配置。",
                       )}
                     </p>
                   </div>
@@ -932,7 +932,7 @@ export function SystemConfigPage() {
                       />
                     </div>
                     <div className="field-group">
-                      <label className="field-label" style={{ margin: 0 }}>{t("默认反代固定账号 Header 列表")}</label>
+                      <label className="field-label" style={{ margin: 0 }}>{t("默认反代固定账号请求头列表")}</label>
                       <Textarea
                         readOnly
                         disabled

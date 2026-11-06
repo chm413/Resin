@@ -81,6 +81,25 @@ function networkTypeLabel(type: string | undefined, t: (key: string) => string):
   const meta = NETWORK_TYPE_META[type];
   return meta ? t(meta.label) : type;
 }
+
+// Proxy kinds come from providers as lowercase slugs; show Chinese labels in
+// the Chinese UI while keeping the well-known acronyms as-is.
+const PROXY_KIND_LABELS: Record<string, string> = {
+  vpn: "VPN",
+  tor: "Tor",
+  proxy: "代理",
+  datacenter: "机房",
+  hosting: "托管",
+  relay: "中继",
+  "residential-proxy": "住宅代理",
+};
+
+function proxyKindLabel(kind: string | undefined): string {
+  if (!kind) {
+    return "-";
+  }
+  return PROXY_KIND_LABELS[kind] ?? kind;
+}
 const NODE_FILTER_ITEM_STYLE: CSSProperties = {
   flex: "1 1 120px",
   minWidth: "80px",
@@ -632,7 +651,7 @@ export function NodesPage() {
             ? t("未启用或未获取代理标注")
             : node.is_proxy
               ? t("已标注为代理 IP（{{kind}}，来源 {{source}}）", {
-                  kind: node.proxy_kind || "-",
+                  kind: proxyKindLabel(node.proxy_kind),
                   source: node.proxy_source || "-",
                 })
               : t("未被标注为代理 IP（来源 {{source}}）", { source: node.proxy_source || "-" });
@@ -1052,7 +1071,7 @@ export function NodesPage() {
                       {detailNode.is_proxy === undefined
                         ? t("未获取")
                         : detailNode.is_proxy
-                          ? t("是（{{kind}}）", { kind: detailNode.proxy_kind || "proxy" })
+                          ? t("是（{{kind}}）", { kind: proxyKindLabel(detailNode.proxy_kind) })
                           : t("否")}
                       {detailNode.proxy_source ? ` · ${detailNode.proxy_source}` : ""}
                       {detailNode.risk_score !== undefined ? ` · ${t("风险分")} ${detailNode.risk_score}` : ""}

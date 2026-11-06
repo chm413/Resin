@@ -36,9 +36,10 @@ type RuntimeConfig struct {
 	CacheFlushDirtyThreshold int      `json:"cache_flush_dirty_threshold"`
 
 	// Egress IP intelligence.
-	// Provider selects the reputation data source; "none" keeps only the local
-	// native/broadcast heuristic. Hot-updatable: changes apply without restart.
-	// The API key never lives here — it is read from the environment.
+	// Provider selects the data source for the network type and the proxy
+	// annotation; "none" leaves both unknown. Hot-updatable: changes apply
+	// without restart. The API key never lives here — it is read from the
+	// environment.
 	IPIntelProvider string   `json:"ip_intel_provider"`
 	IPIntelTimeout  Duration `json:"ip_intel_timeout"`
 	IPIntelCacheTTL Duration `json:"ip_intel_cache_ttl"`

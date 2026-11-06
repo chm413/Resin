@@ -183,9 +183,9 @@ Note: Once enabled, requests without authentication information are rejected ins
   "查询结果缓存有效期": "Lookup result cache TTL",
   "不查询（不获取网络类型与代理标注）": "No lookup (no network type or proxy annotation)",
   "iplocation.net（网页抓取）": "iplocation.net (scraped page)",
-  "未配置 API Key": "No API key configured",
-  "决定 ip_type 网络类型（数据中心/CDN/ISP/住宅等）与代理标注的数据来源；关闭后两者均为未知。切换后立即生效，已有节点需重新探测才更新。API Key 只能通过环境变量配置。":
-    "Selects the source for ip_type (data center / CDN / ISP / residential …) and the proxy annotation. When off, both stay unknown. Changes apply immediately; existing nodes update on their next egress probe. API keys can only be set via environment variables.",
+  "未配置密钥": "No key configured",
+  "决定网络类型（数据中心/CDN/ISP/住宅等）与代理标注的数据来源；关闭后两者均为未知。切换后立即生效，已有节点需重新探测才更新。密钥只能通过环境变量配置。":
+    "Selects the source for the network type (data center / CDN / ISP / residential …) and the proxy annotation. When off, both stay unknown. Changes apply immediately; existing nodes update on their next egress probe. Keys can only be set via environment variables.",
   "未启用或未获取代理标注": "Proxy annotation not enabled or not available",
   "已标注为代理 IP（{{kind}}，来源 {{source}}）":
     "Flagged as proxy ({{kind}}, source {{source}})",
@@ -561,7 +561,7 @@ Note: Once enabled, requests without authentication information are rejected ins
   "默认反代不匹配行为": "Default reverse-proxy miss action",
   "默认反代空账号行为": "Default reverse-proxy empty-account behavior",
   "默认反代固定账号 Header": "Default reverse-proxy fixed account header",
-  "默认反代固定账号 Header 列表": "Default reverse-proxy fixed account header list",
+  "默认反代固定账号请求头列表": "Default reverse-proxy fixed account header list",
   "默认节点分配策略": "Default node allocation policy",
   "默认平台回退规则": "Default platform fallback rule",
   "默认粘性会话 TTL": "Default sticky session TTL",

@@ -300,7 +300,7 @@ func newTopologyRuntime(
 	} else if st.Provider != "" && st.Provider != ipintel.ProviderNone {
 		log.Printf("IP intelligence: provider %s configured but inactive: %s", st.Provider, st.Error)
 	} else {
-		log.Println("IP intelligence: reputation provider disabled, native/broadcast only")
+		log.Println("IP intelligence: no provider configured, network type and proxy flags stay unknown")
 	}
 
 	probeMgr := probe.NewProbeManager(probe.ProbeConfig{

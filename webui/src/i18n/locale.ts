@@ -30,7 +30,9 @@ export function detectInitialLocale(): AppLocale {
     return stored;
   }
 
-  return normalizeLocale(window.navigator.language);
+  // Default to Chinese regardless of the browser language; English is an
+  // explicit opt-in via the language switcher.
+  return DEFAULT_LOCALE;
 }
 
 export function persistLocale(locale: AppLocale) {

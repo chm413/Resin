@@ -57,7 +57,7 @@ type EnvConfig struct {
 	ProxyTransportIdleConnTimeout                   time.Duration
 	ProxyBypassRules                                []string
 
-	// Egress IP intelligence (native/broadcast + optional proxy reputation).
+	// Egress IP intelligence (network type + optional proxy reputation).
 	IPIntelProvider string
 	IPIntelAPIKey   string
 	// IPIntelAPIKeys maps provider name → API key, loaded from
