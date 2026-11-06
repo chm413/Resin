@@ -52,7 +52,7 @@ It helps shield your services from unstable underlying proxy nodes by aggregatin
 - Remote subscription URL: `http://` or `https://`, with an optional per-subscription `User-Agent` (empty means the global default `clash.meta`).
 - Local subscription content: paste subscription content directly in the UI/API.
 
-> Egress IP type detection (native/broadcast) and proxy annotations are documented in [doc/IP-INTELLIGENCE.zh-CN.md](doc/IP-INTELLIGENCE.zh-CN.md).
+> Egress IP network type (data center / CDN / ISP / residential / …) and proxy annotations are documented in [doc/IP-INTELLIGENCE.zh-CN.md](doc/IP-INTELLIGENCE.zh-CN.md). Subscription onboarding and troubleshooting: [doc/subscription-troubleshooting.zh-CN.md](doc/subscription-troubleshooting.zh-CN.md).
 
 ### Subscription content formats
 

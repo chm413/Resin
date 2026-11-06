@@ -186,7 +186,24 @@ UI 中的数据源下拉只允许选择「已配置 Key」或本身免 Key 的�
 
 `ip_type` 取值见 1.1 表格。早期版本该字段为 `native`/`broadcast`，升级后会在下一次出口探测时被网络类型覆盖。
 
-## 5. 待确认事项
+## 5. 实机验证（2026-11）
+
+对某 v2board 机场（11 个 vless+reality 节点，AWS 出口）实测：
+
+| 节点 | 出口 IP | `ip_type` | 代理标注 | 风险分 | 参考延迟 |
+| --- | --- | --- | --- | --- | --- |
+| 日本 B2 | 13.114.198.70 | `datacenter` | 否 | 0 | 113 ms |
+| 美国 B1 | 35.85.231.146 | `datacenter` | 否 | 0 | 246 ms |
+| 首尔 B1 | 52.78.165.105 | `datacenter` | 否 | 0 | 142 ms |
+| 香港 B1 | 18.166.58.15 | `datacenter` | 否 | 3 | 121 ms |
+
+结果符合预期：AWS 机房 IP 一律判为 `datacenter`，且 iplocation 未将其标记为代理（`is_proxy=false`）。
+
+同批次 3 个节点未产出画像：2 个机场侧故障，1 个是机场用于下发公告的伪节点（`server=1.1.1.1`、`port=65535`），本身不可连接。
+
+接入过程中的 UA、构建标签、超时与限流注意事项见 [订阅接入与排障](subscription-troubleshooting.zh-CN.md)。
+
+## 6. 待确认事项
 
 1. 生产环境选用哪个 Provider（推荐先用 `ipapiis` 或 `proxycheck` 小流量验证准确性）。
 2. ~~是否需要把 Provider、Key、TTL 做成 WebUI 的运行时配置~~ → 已完成：数据源/TTL/超时已下沉到运行时配置（热生效），API Key 保留在环境变量，见 4.1。

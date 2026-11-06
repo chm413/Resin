@@ -52,7 +52,7 @@
 - 远程订阅 URL：`http://` 或 `https://`，可单独设置拉取 `User-Agent`（留空使用全局默认 `clash.meta`）。
 - 本地订阅内容：在 UI/API 中直接粘贴订阅内容。
 
-> 出口 IP 的原生/广播识别与代理标注见 [doc/IP-INTELLIGENCE.zh-CN.md](doc/IP-INTELLIGENCE.zh-CN.md)。
+> 出口 IP 的网络类型（数据中心/CDN/ISP/住宅等）与代理标注见 [doc/IP-INTELLIGENCE.zh-CN.md](doc/IP-INTELLIGENCE.zh-CN.md)。订阅接入与排障见 [doc/subscription-troubleshooting.zh-CN.md](doc/subscription-troubleshooting.zh-CN.md)。
 
 ### 订阅内容格式
 
