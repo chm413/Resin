@@ -637,7 +637,7 @@ export function NodesPage() {
                 })
               : t("未被标注为代理 IP（来源 {{source}}）", { source: node.proxy_source || "-" });
         return (
-          <div className="nodes-tag-cell" style={{ gap: 4, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "nowrap" }}>
             <span title={typeTitle}>
               {meta ? (
                 <Badge variant={meta.variant}>{t(meta.label)}</Badge>

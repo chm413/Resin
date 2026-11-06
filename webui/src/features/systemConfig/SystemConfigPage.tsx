@@ -83,7 +83,7 @@ const FIELD_LABELS: Record<keyof RuntimeConfig, string> = {
 
 // Keep in sync with ipintel.SupportedProviders on the backend.
 const IP_INTEL_PROVIDER_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: "none", label: "不查询（仅本地判定原生/广播）" },
+  { value: "none", label: "不查询（不获取网络类型与代理标注）" },
   { value: "iplocation", label: "iplocation.net（网页抓取）" },
   { value: "ipapiis", label: "ipapi.is" },
   { value: "ipinfo", label: "ipinfo.io" },
@@ -729,7 +729,7 @@ export function SystemConfigPage() {
                     </Select>
                     <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
                       {t(
-                        "仅影响代理/风险标注；原生与广播判定始终使用本地 GeoIP 库。切换后立即生效，无需重启；已有节点需重新探测后才更新标注。API Key 只能通过环境变量配置。",
+                        "决定 ip_type 网络类型（数据中心/CDN/ISP/住宅等）与代理标注的数据来源；关闭后两者均为未知。切换后立即生效，已有节点需重新探测才更新。API Key 只能通过环境变量配置。",
                       )}
                     </p>
                   </div>
