@@ -26,6 +26,8 @@ type PlatformResponse struct {
 	StickyTTL                        string   `json:"sticky_ttl"`
 	RegexFilters                     []string `json:"regex_filters"`
 	RegionFilters                    []string `json:"region_filters"`
+	ProxyFilter                      string   `json:"proxy_filter"`
+	IPTypeFilters                    []string `json:"ip_type_filters"`
 	RoutableNodeCount                int      `json:"routable_node_count"`
 	ReverseProxyMissAction           string   `json:"reverse_proxy_miss_action"`
 	ReverseProxyEmptyAccountBehavior string   `json:"reverse_proxy_empty_account_behavior"`
@@ -44,6 +46,8 @@ func platformToResponse(p model.Platform) PlatformResponse {
 		StickyTTL:                        time.Duration(p.StickyTTLNs).String(),
 		RegexFilters:                     append([]string(nil), p.RegexFilters...),
 		RegionFilters:                    append([]string(nil), p.RegionFilters...),
+		ProxyFilter:                      platform.NormalizeProxyFilter(p.ProxyFilter),
+		IPTypeFilters:                    append([]string(nil), p.IPTypeFilters...),
 		RoutableNodeCount:                0,
 		ReverseProxyMissAction:           p.ReverseProxyMissAction,
 		ReverseProxyEmptyAccountBehavior: behavior,
@@ -71,6 +75,8 @@ type platformConfig struct {
 	StickyTTLNs                      int64
 	RegexFilters                     []string
 	RegionFilters                    []string
+	ProxyFilter                      string
+	IPTypeFilters                    []string
 	ReverseProxyMissAction           string
 	ReverseProxyEmptyAccountBehavior string
 	ReverseProxyFixedAccountHeader   string
@@ -99,6 +105,8 @@ func (s *ControlPlaneService) defaultPlatformConfig(name string) platformConfig 
 		StickyTTLNs:            int64(s.EnvCfg.DefaultPlatformStickyTTL),
 		RegexFilters:           append([]string(nil), s.EnvCfg.DefaultPlatformRegexFilters...),
 		RegionFilters:          append([]string(nil), s.EnvCfg.DefaultPlatformRegionFilters...),
+		ProxyFilter:            platform.ProxyFilterAny,
+		IPTypeFilters:          nil,
 		ReverseProxyMissAction: s.EnvCfg.DefaultPlatformReverseProxyMissAction,
 		ReverseProxyEmptyAccountBehavior: normalizePlatformEmptyAccountBehavior(
 			s.EnvCfg.DefaultPlatformReverseProxyEmptyAccountBehavior,
@@ -116,6 +124,8 @@ func platformConfigFromModel(mp model.Platform) platformConfig {
 		StickyTTLNs:                      mp.StickyTTLNs,
 		RegexFilters:                     append([]string(nil), mp.RegexFilters...),
 		RegionFilters:                    append([]string(nil), mp.RegionFilters...),
+		ProxyFilter:                      platform.NormalizeProxyFilter(mp.ProxyFilter),
+		IPTypeFilters:                    append([]string(nil), mp.IPTypeFilters...),
 		ReverseProxyMissAction:           mp.ReverseProxyMissAction,
 		ReverseProxyEmptyAccountBehavior: normalizePlatformEmptyAccountBehavior(mp.ReverseProxyEmptyAccountBehavior),
 		ReverseProxyFixedAccountHeader:   normalizeHeaderFieldName(mp.ReverseProxyFixedAccountHeader),
@@ -131,6 +141,8 @@ func (cfg platformConfig) toModel(id string, updatedAtNs int64) model.Platform {
 		StickyTTLNs:                      cfg.StickyTTLNs,
 		RegexFilters:                     append([]string(nil), cfg.RegexFilters...),
 		RegionFilters:                    append([]string(nil), cfg.RegionFilters...),
+		ProxyFilter:                      platform.NormalizeProxyFilter(cfg.ProxyFilter),
+		IPTypeFilters:                    append([]string(nil), cfg.IPTypeFilters...),
 		ReverseProxyMissAction:           cfg.ReverseProxyMissAction,
 		ReverseProxyEmptyAccountBehavior: cfg.ReverseProxyEmptyAccountBehavior,
 		ReverseProxyFixedAccountHeader:   cfg.ReverseProxyFixedAccountHeader,
@@ -150,6 +162,8 @@ func (cfg platformConfig) toRuntime(id string) (*platform.Platform, error) {
 		cfg.Name,
 		compiledRegexFilters,
 		cfg.RegionFilters,
+		cfg.ProxyFilter,
+		cfg.IPTypeFilters,
 		cfg.StickyTTLNs,
 		cfg.ReverseProxyMissAction,
 		cfg.ReverseProxyEmptyAccountBehavior,
@@ -255,9 +269,14 @@ func setPlatformAllocationPolicy(cfg *platformConfig, policy string) *ServiceErr
 	return nil
 }
 
-func validatePlatformConfig(cfg *platformConfig, validateRegionFilters bool) *ServiceError {
+func validatePlatformConfig(cfg *platformConfig, validateRegionFilters, validateIPTypeFilters bool) *ServiceError {
 	if validateRegionFilters {
 		if err := platform.ValidateRegionFilters(cfg.RegionFilters); err != nil {
+			return invalidArg(err.Error())
+		}
+	}
+	if validateIPTypeFilters {
+		if err := platform.ValidateIPTypeFilters(cfg.IPTypeFilters); err != nil {
 			return invalidArg(err.Error())
 		}
 	}
@@ -329,6 +348,8 @@ type CreatePlatformRequest struct {
 	StickyTTL                        *string  `json:"sticky_ttl"`
 	RegexFilters                     []string `json:"regex_filters"`
 	RegionFilters                    []string `json:"region_filters"`
+	ProxyFilter                      *string  `json:"proxy_filter"`
+	IPTypeFilters                    []string `json:"ip_type_filters"`
 	ReverseProxyMissAction           *string  `json:"reverse_proxy_miss_action"`
 	ReverseProxyEmptyAccountBehavior *string  `json:"reverse_proxy_empty_account_behavior"`
 	ReverseProxyFixedAccountHeader   *string  `json:"reverse_proxy_fixed_account_header"`
@@ -370,6 +391,18 @@ func (s *ControlPlaneService) CreatePlatform(req CreatePlatformRequest) (*Platfo
 	if req.RegionFilters != nil {
 		cfg.RegionFilters = req.RegionFilters
 	}
+	if req.ProxyFilter != nil {
+		if err := platform.ValidateProxyFilter(*req.ProxyFilter); err != nil {
+			return nil, invalidArg(err.Error())
+		}
+		cfg.ProxyFilter = platform.NormalizeProxyFilter(*req.ProxyFilter)
+	}
+	if req.IPTypeFilters != nil {
+		if err := platform.ValidateIPTypeFilters(req.IPTypeFilters); err != nil {
+			return nil, invalidArg(err.Error())
+		}
+		cfg.IPTypeFilters = platform.NormalizeIPTypeFilters(req.IPTypeFilters)
+	}
 	if req.ReverseProxyMissAction != nil {
 		if err := setPlatformMissAction(&cfg, *req.ReverseProxyMissAction); err != nil {
 			return nil, err
@@ -391,7 +424,7 @@ func (s *ControlPlaneService) CreatePlatform(req CreatePlatformRequest) (*Platfo
 	if req.PassiveCircuitBreakerDisabled != nil {
 		cfg.PassiveCircuitBreakerDisabled = *req.PassiveCircuitBreakerDisabled
 	}
-	if err := validatePlatformConfig(&cfg, true); err != nil {
+	if err := validatePlatformConfig(&cfg, true, true); err != nil {
 		return nil, err
 	}
 
@@ -476,6 +509,26 @@ func (s *ControlPlaneService) UpdatePlatform(id string, patchJSON json.RawMessag
 		cfg.RegionFilters = filters
 	}
 
+	if v, ok, err := patch.optionalString("proxy_filter"); err != nil {
+		return nil, err
+	} else if ok {
+		if err := platform.ValidateProxyFilter(v); err != nil {
+			return nil, invalidArg(err.Error())
+		}
+		cfg.ProxyFilter = platform.NormalizeProxyFilter(v)
+	}
+
+	ipTypeFiltersPatched := false
+	if filters, ok, err := patch.optionalStringSlice("ip_type_filters"); err != nil {
+		return nil, err
+	} else if ok {
+		if err := platform.ValidateIPTypeFilters(filters); err != nil {
+			return nil, invalidArg(err.Error())
+		}
+		ipTypeFiltersPatched = true
+		cfg.IPTypeFilters = platform.NormalizeIPTypeFilters(filters)
+	}
+
 	if ma, ok, err := patch.optionalString("reverse_proxy_miss_action"); err != nil {
 		return nil, err
 	} else if ok {
@@ -508,7 +561,7 @@ func (s *ControlPlaneService) UpdatePlatform(id string, patchJSON json.RawMessag
 	} else if ok {
 		cfg.PassiveCircuitBreakerDisabled = disabled
 	}
-	if err := validatePlatformConfig(&cfg, regionFiltersPatched); err != nil {
+	if err := validatePlatformConfig(&cfg, regionFiltersPatched, ipTypeFiltersPatched); err != nil {
 		return nil, err
 	}
 

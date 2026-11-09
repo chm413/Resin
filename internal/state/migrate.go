@@ -29,7 +29,8 @@ const (
 	stateVersionAddEndpointEnabled               = 8
 	stateVersionPlatformRegexFilterRules         = 9
 	stateVersionSubscriptionUserAgent            = 10
-	stateLatestVersion                           = stateVersionSubscriptionUserAgent
+	stateVersionPlatformIPFilters                = 11
+	stateLatestVersion                           = stateVersionPlatformIPFilters
 	stateLegacyBaselineVersion                   = stateVersionAddFixedAccountHeader
 
 	stateBaseSchemaMigration = stateMigrationsPath + "/000001_state_base.up.sql"

@@ -118,6 +118,17 @@ func HandleListNodes(cp *service.ControlPlaneService) http.HandlerFunc {
 		if v := strings.TrimSpace(q.Get("tag_keyword")); v != "" {
 			filters.TagKeyword = &v
 		}
+		if _, ok := q["ip_type"]; ok {
+			v := strings.ToLower(strings.TrimSpace(q.Get("ip_type")))
+			filters.IPType = &v
+		}
+		if v := strings.ToLower(strings.TrimSpace(q.Get("proxy"))); v != "" && v != "any" {
+			if v != "proxy" && v != "clean" && v != "unknown" {
+				WriteError(w, http.StatusBadRequest, "invalid_argument", "proxy: must be one of proxy, clean, unknown")
+				return
+			}
+			filters.Proxy = &v
+		}
 
 		circuitOpen, ok := parseBoolQueryOrWriteInvalid(w, r, "circuit_open")
 		if !ok {

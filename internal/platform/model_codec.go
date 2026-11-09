@@ -65,6 +65,8 @@ func NewConfiguredPlatform(
 	id, name string,
 	regexFilters node.TagFilter,
 	regionFilters []string,
+	proxyFilter string,
+	ipTypeFilters []string,
 	stickyTTLNs int64,
 	missAction string,
 	emptyAccountBehavior string,
@@ -78,6 +80,8 @@ func NewConfiguredPlatform(
 		fixedHeaders = nil
 	}
 	plat := NewPlatformWithTagFilter(id, name, regexFilters, regionFilters)
+	plat.ProxyFilter = NormalizeProxyFilter(proxyFilter)
+	plat.IPTypeFilters = NormalizeIPTypeFilters(ipTypeFilters)
 	plat.StickyTTLNs = stickyTTLNs
 	plat.ReverseProxyMissAction = missAction
 	plat.ReverseProxyEmptyAccountBehavior = emptyAccountBehavior
@@ -105,6 +109,13 @@ func BuildFromModel(mp model.Platform) (*Platform, error) {
 	}
 	if err := ValidateRegionFilters(mp.RegionFilters); err != nil {
 		return nil, err
+	}
+	if err := ValidateProxyFilter(mp.ProxyFilter); err != nil {
+		return nil, fmt.Errorf("decode platform %s: %w", mp.ID, err)
+	}
+	ipTypeFilters := NormalizeIPTypeFilters(mp.IPTypeFilters)
+	if err := ValidateIPTypeFilters(ipTypeFilters); err != nil {
+		return nil, fmt.Errorf("decode platform %s: %w", mp.ID, err)
 	}
 	emptyAccountBehavior := mp.ReverseProxyEmptyAccountBehavior
 	if !ReverseProxyEmptyAccountBehavior(emptyAccountBehavior).IsValid() {
@@ -135,6 +146,8 @@ func BuildFromModel(mp model.Platform) (*Platform, error) {
 		mp.Name,
 		regexFilters,
 		append([]string(nil), mp.RegionFilters...),
+		mp.ProxyFilter,
+		append([]string(nil), ipTypeFilters...),
 		mp.StickyTTLNs,
 		string(missAction),
 		emptyAccountBehavior,

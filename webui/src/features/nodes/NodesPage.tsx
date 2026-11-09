@@ -34,7 +34,13 @@ type NodeFilterDraft = {
   region: string;
   egress_ip: string;
   status: NodeStatusFilter;
+  // "" = no filter, "__none__" = nodes without a network type.
+  ip_type: string;
+  // "" = no filter, otherwise proxy/clean/unknown.
+  proxy: string;
 };
+
+const IP_TYPE_NONE = "__none__";
 
 const defaultFilterDraft: NodeFilterDraft = {
   platform_id: "",
@@ -43,6 +49,8 @@ const defaultFilterDraft: NodeFilterDraft = {
   region: "",
   egress_ip: "",
   status: "all",
+  ip_type: "",
+  proxy: "",
 };
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100, 200, 500, 1000, 2000, 5000] as const;
@@ -101,8 +109,8 @@ function proxyKindLabel(kind: string | undefined): string {
   return PROXY_KIND_LABELS[kind] ?? kind;
 }
 const NODE_FILTER_ITEM_STYLE: CSSProperties = {
-  flex: "1 1 120px",
-  minWidth: "80px",
+  flex: "1 1 150px",
+  minWidth: "130px",
   display: "flex",
   flexDirection: "column",
   gap: "0.25rem",
@@ -186,6 +194,8 @@ function draftFromQuery(search: string): NodeFilterDraft {
     region: trimQueryValue(params, "region").toUpperCase(),
     egress_ip: trimQueryValue(params, "egress_ip"),
     status: statusFromQuery(params),
+    ip_type: params.has("ip_type") ? trimQueryValue(params, "ip_type") || IP_TYPE_NONE : "",
+    proxy: trimQueryValue(params, "proxy"),
   };
 }
 
@@ -219,7 +229,7 @@ function draftToActiveFilters(draft: NodeFilterDraft): NodeListFilters {
       break;
   }
 
-  return {
+  const filters: NodeListFilters = {
     platform_id: draft.platform_id,
     subscription_id: draft.subscription_id,
     tag_keyword: draft.tag_keyword,
@@ -229,6 +239,15 @@ function draftToActiveFilters(draft: NodeFilterDraft): NodeListFilters {
     circuit_open,
     has_outbound,
   };
+  if (draft.ip_type === IP_TYPE_NONE) {
+    filters.ip_type = "";
+  } else if (draft.ip_type) {
+    filters.ip_type = draft.ip_type;
+  }
+  if (draft.proxy === "proxy" || draft.proxy === "clean" || draft.proxy === "unknown") {
+    filters.proxy = draft.proxy;
+  }
+  return filters;
 }
 
 function firstTag(node: { display_tag?: string; tags: { tag: string }[] }): string {
@@ -795,13 +814,26 @@ export function NodesPage() {
             <p>{t("共 {{total}} 个节点，{{healthy}} 个健康 IP", { total: nodesPage.total, healthy: nodesPage.unique_healthy_egress_ips })}</p>
           </div>
 
+          <div style={{ display: "flex", gap: "0.5rem", flexShrink: 0, whiteSpace: "nowrap" }}>
+            <Button size="sm" variant="secondary" onClick={refreshNodes} disabled={nodesQuery.isFetching} style={{ minHeight: "32px", height: "32px", padding: "0 0.75rem", display: "flex", alignItems: "center", gap: "0.25rem" }}>
+              <RefreshCw size={16} className={nodesQuery.isFetching ? "spin" : undefined} />
+              {t("刷新")}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={resetFilters} style={{ minHeight: "32px", height: "32px", padding: "0 0.75rem", display: "flex", alignItems: "center", gap: "0.25rem" }}>
+              <Eraser size={16} />
+              {t("重置")}
+            </Button>
+          </div>
+
           <div
             className="nodes-inline-filters"
             style={{
-              display: "flex",
-              flexWrap: "wrap",
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
               gap: "0.5rem",
-              alignItems: "flex-end",
+              alignItems: "end",
+              flexBasis: "100%",
+              marginTop: "0.75rem",
             }}
           >
             <div style={NODE_FILTER_ITEM_STYLE}>
@@ -905,15 +937,41 @@ export function NodesPage() {
               </Select>
             </div>
 
-            <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.125rem", marginLeft: "auto" }}>
-              <Button size="sm" variant="secondary" onClick={refreshNodes} disabled={nodesQuery.isFetching} style={{ minHeight: "32px", height: "32px", padding: "0 0.75rem", display: "flex", alignItems: "center", gap: "0.25rem" }}>
-                <RefreshCw size={16} className={nodesQuery.isFetching ? "spin" : undefined} />
-                {t("刷新")}
-              </Button>
-              <Button size="sm" variant="secondary" onClick={resetFilters} style={{ minHeight: "32px", height: "32px", padding: "0 0.75rem", display: "flex", alignItems: "center", gap: "0.25rem" }}>
-                <Eraser size={16} />
-                {t("重置")}
-              </Button>
+            <div style={NODE_FILTER_ITEM_STYLE}>
+              <label htmlFor="node-ip-type" style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                {t("IP 类型")}
+              </label>
+              <Select
+                id="node-ip-type"
+                value={draftFilters.ip_type}
+                onChange={(event) => handleFilterChange("ip_type", event.target.value)}
+                style={NODE_FILTER_CONTROL_STYLE}
+              >
+                <option value="">{t("全部")}</option>
+                <option value={IP_TYPE_NONE}>{t("未获取")}</option>
+                {Object.entries(NETWORK_TYPE_META).map(([key, meta]) => (
+                  <option key={key} value={key}>
+                    {t(meta.label)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div style={NODE_FILTER_ITEM_STYLE}>
+              <label htmlFor="node-proxy" style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                {t("代理标注")}
+              </label>
+              <Select
+                id="node-proxy"
+                value={draftFilters.proxy}
+                onChange={(event) => handleFilterChange("proxy", event.target.value)}
+                style={NODE_FILTER_CONTROL_STYLE}
+              >
+                <option value="">{t("全部")}</option>
+                <option value="proxy">{t("已标记代理")}</option>
+                <option value="clean">{t("未标记代理")}</option>
+                <option value="unknown">{t("未获取标注")}</option>
+              </Select>
             </div>
           </div>
         </div>

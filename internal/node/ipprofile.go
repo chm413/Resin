@@ -130,6 +130,14 @@ func (e *NodeEntry) ClearIPProfile() {
 	e.ipProfileUpdated.Store(0)
 }
 
+// ProxyFlag returns the stored tri-state proxy annotation.
+func (e *NodeEntry) ProxyFlag() int32 {
+	if e == nil {
+		return ProxyFlagUnknown
+	}
+	return e.ipProxyFlag.Load()
+}
+
 // IPType returns the stored network type (one of the IPType* constants), or ""
 // when the provider has not classified the address yet.
 func (e *NodeEntry) IPType() string {

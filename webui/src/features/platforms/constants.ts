@@ -2,6 +2,7 @@ import type {
   PlatformAllocationPolicy,
   PlatformEmptyAccountBehavior,
   PlatformMissAction,
+  PlatformProxyFilter,
 } from "./types";
 
 export const allocationPolicies: PlatformAllocationPolicy[] = [
@@ -33,4 +34,11 @@ export const emptyAccountBehaviorLabel: Record<PlatformEmptyAccountBehavior, str
   RANDOM: "随机路由",
   FIXED_HEADER: "提取指定请求头作为 Account",
   ACCOUNT_HEADER_RULE: "按照全局请求头规则提取 Account",
+};
+
+export const proxyFilterLabel: Record<PlatformProxyFilter, string> = {
+  any: "不限",
+  proxy: "仅代理",
+  clean: "仅干净",
+  unknown: "仅未标注",
 };

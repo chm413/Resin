@@ -1,10 +1,13 @@
 package platform
 
 import (
+	"fmt"
 	"net/netip"
 	"regexp"
+	"strings"
 	"sync"
 
+	"github.com/Resinat/Resin/internal/ipintel"
 	"github.com/Resinat/Resin/internal/node"
 )
 
@@ -31,6 +34,11 @@ type Platform struct {
 	// Filter configuration.
 	RegexFilters  node.TagFilter
 	RegionFilters []string // lowercase ISO codes, supports negation "!xx"
+	// ProxyFilter restricts nodes by proxy annotation: "" / "any", "proxy",
+	// "clean" or "unknown".
+	ProxyFilter string
+	// IPTypeFilters restricts nodes by network type, supports negation "!type".
+	IPTypeFilters []string
 
 	// Other config fields.
 	StickyTTLNs                      int64
@@ -141,7 +149,17 @@ func (p *Platform) evaluateNode(
 		return false
 	}
 
-	// 4. Region filter (when configured).
+	// 4. Proxy annotation filter.
+	if !MatchProxyFilter(entry.ProxyFlag(), p.ProxyFilter) {
+		return false
+	}
+
+	// 5. Network type filter.
+	if !MatchIPTypeFilter(entry.IPType(), p.IPTypeFilters) {
+		return false
+	}
+
+	// 6. Region filter (when configured).
 	if len(p.RegionFilters) > 0 {
 		region := entry.GetRegion(geoLookup)
 		if !MatchRegionFilter(region, p.RegionFilters) {
@@ -149,11 +167,130 @@ func (p *Platform) evaluateNode(
 		}
 	}
 
-	// 5. Has at least one latency record.
+	// 7. Has at least one latency record.
 	if !entry.HasLatency() {
 		return false
 	}
 
+	return true
+}
+
+// Proxy filter values accepted by ProxyFilter.
+const (
+	ProxyFilterAny     = "any"
+	ProxyFilterProxy   = "proxy"
+	ProxyFilterClean   = "clean"
+	ProxyFilterUnknown = "unknown"
+)
+
+// NormalizeProxyFilter lowercases and validates a proxy filter value, mapping
+// empty input to "any".
+func NormalizeProxyFilter(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case ProxyFilterProxy:
+		return ProxyFilterProxy
+	case ProxyFilterClean:
+		return ProxyFilterClean
+	case ProxyFilterUnknown:
+		return ProxyFilterUnknown
+	default:
+		return ProxyFilterAny
+	}
+}
+
+// ValidateProxyFilter rejects values outside the supported set.
+func ValidateProxyFilter(value string) error {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", ProxyFilterAny, ProxyFilterProxy, ProxyFilterClean, ProxyFilterUnknown:
+		return nil
+	default:
+		return fmt.Errorf("proxy_filter: must be one of any, proxy, clean, unknown (got %q)", value)
+	}
+}
+
+// MatchProxyFilter applies the proxy annotation filter. "any" matches all;
+// the other values require an exact tri-state match, so "clean" never matches
+// an unknown annotation.
+func MatchProxyFilter(flag int32, filter string) bool {
+	switch NormalizeProxyFilter(filter) {
+	case ProxyFilterProxy:
+		return flag == node.ProxyFlagYes
+	case ProxyFilterClean:
+		return flag == node.ProxyFlagNo
+	case ProxyFilterUnknown:
+		return flag == node.ProxyFlagUnknown
+	default:
+		return true
+	}
+}
+
+// NormalizeIPTypeFilters lowercases and trims the filter entries, keeping the
+// "!" negation prefix.
+func NormalizeIPTypeFilters(filters []string) []string {
+	out := make([]string, 0, len(filters))
+	for _, f := range filters {
+		v := strings.ToLower(strings.TrimSpace(f))
+		if v == "" {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// ValidateIPTypeFilters rejects unknown network types.
+func ValidateIPTypeFilters(filters []string) error {
+	for i, f := range filters {
+		value := strings.ToLower(strings.TrimSpace(f))
+		if len(value) > 0 && value[0] == '!' {
+			value = value[1:]
+		}
+		if value == "" {
+			return fmt.Errorf("ip_type_filters[%d]: empty network type", i)
+		}
+		if !ipintel.IsKnownType(value) {
+			return fmt.Errorf(
+				"ip_type_filters[%d]: unknown network type %q (allowed: %s)",
+				i, value, strings.Join(ipintel.KnownTypes(), ", "),
+			)
+		}
+	}
+	return nil
+}
+
+// MatchIPTypeFilter applies include/exclude network type filters.
+// Positive entries build an include set, "!" entries build an exclude set.
+// Nodes without a known type never match when an include set is configured.
+func MatchIPTypeFilter(ipType string, filters []string) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	ipType = strings.ToLower(strings.TrimSpace(ipType))
+	if ipType == "" {
+		return false
+	}
+
+	included := false
+	hasInclude := false
+	for _, f := range filters {
+		value := strings.ToLower(strings.TrimSpace(f))
+		if value == "" {
+			continue
+		}
+		if value[0] == '!' {
+			if ipType == value[1:] {
+				return false
+			}
+			continue
+		}
+		hasInclude = true
+		if ipType == value {
+			included = true
+		}
+	}
+	if hasInclude {
+		return included
+	}
 	return true
 }
 

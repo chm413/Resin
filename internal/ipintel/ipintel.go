@@ -52,6 +52,26 @@ const (
 	TypeSatellite      = "satellite"       // (SAT)
 )
 
+// KnownTypes returns every normalized network type in a stable order. Callers
+// use it to validate user input without duplicating the list.
+func KnownTypes() []string {
+	return []string{
+		TypeDatacenter, TypeCDN, TypeISP, TypeMobile, TypeResidential,
+		TypeCommercial, TypeOrganization, TypeEducation, TypeGovernment,
+		TypeMilitary, TypeSearchEngine, TypeCorporateProxy, TypeSatellite,
+	}
+}
+
+// IsKnownType reports whether v is one of the normalized network types.
+func IsKnownType(v string) bool {
+	for _, t := range KnownTypes() {
+		if v == t {
+			return true
+		}
+	}
+	return false
+}
+
 // networkTypeByCode maps IP2Location usage codes to normalized values.
 var networkTypeByCode = map[string]string{
 	"DCH": TypeDatacenter,

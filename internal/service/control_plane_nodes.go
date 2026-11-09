@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Resinat/Resin/internal/node"
+	"github.com/Resinat/Resin/internal/platform"
 	"github.com/Resinat/Resin/internal/probe"
 	"github.com/Resinat/Resin/internal/subscription"
 )
@@ -24,6 +25,11 @@ type NodeFilters struct {
 	EgressIP       *string
 	ProbedSince    *time.Time
 	TagKeyword     *string
+	// IPType matches the stored network type; an empty string selects nodes
+	// without a type (provider disabled or not classified yet).
+	IPType *string
+	// Proxy matches the proxy annotation: any/proxy/clean/unknown.
+	Proxy *string
 }
 
 // ListNodes returns nodes from the pool with optional filters.
@@ -199,6 +205,18 @@ func (s *ControlPlaneService) nodeEntryMatchesFilters(
 	if filters.ProbedSince != nil {
 		lastUpdate := entry.LastLatencyProbeAttempt.Load()
 		if lastUpdate < filters.ProbedSince.UnixNano() {
+			return false
+		}
+	}
+	// Network type filter.
+	if filters.IPType != nil {
+		if entry.IPType() != strings.ToLower(strings.TrimSpace(*filters.IPType)) {
+			return false
+		}
+	}
+	// Proxy annotation filter.
+	if filters.Proxy != nil {
+		if !platform.MatchProxyFilter(entry.ProxyFlag(), *filters.Proxy) {
 			return false
 		}
 	}

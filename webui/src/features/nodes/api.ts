@@ -84,6 +84,14 @@ export async function listNodes(filters: NodeListQuery): Promise<PageResponse<No
   if (filters.enabled !== undefined) {
     query.set("enabled", String(filters.enabled));
   }
+  // An empty ip_type is meaningful (nodes without a type), so it must still be
+  // sent; undefined means "no filter at all".
+  if (filters.ip_type !== undefined) {
+    query.set("ip_type", filters.ip_type.trim());
+  }
+  if (filters.proxy) {
+    query.set("proxy", filters.proxy);
+  }
 
   const data = await apiRequest<PageResponse<ApiNodeSummary>>(`${basePath}?${query.toString()}`);
   return {

@@ -35,6 +35,7 @@ import {
   emptyAccountBehaviors,
   missActionLabel,
   missActions,
+  proxyFilterLabel,
 } from "./constants";
 import {
   defaultPlatformFormValues,
@@ -383,6 +384,8 @@ export function PlatformDetailPage() {
   const stickyTTL = platform ? formatGoDuration(platform.sticky_ttl, t("默认")) : t("默认");
   const regionCount = platform?.region_filters.length ?? 0;
   const regexCount = platform?.regex_filters.length ?? 0;
+  const ipTypeCount = platform?.ip_type_filters.length ?? 0;
+  const proxyFilter = platform?.proxy_filter ?? "any";
   const deleteDisabled = !platform || platform.id === ZERO_UUID || deleteMutation.isPending;
 
   return (
@@ -450,6 +453,14 @@ export function PlatformDetailPage() {
                 <span className="platform-fact">
                   <span>{t("正则")}</span>
                   <strong>{regexCount}</strong>
+                </span>
+                <span className="platform-fact">
+                  <span>{t("IP 类型")}</span>
+                  <strong>{ipTypeCount === 0 ? t("不限") : ipTypeCount}</strong>
+                </span>
+                <span className="platform-fact">
+                  <span>{t("代理标注")}</span>
+                  <strong>{t(proxyFilterLabel[proxyFilter])}</strong>
                 </span>
                 <span className="platform-fact">
                   <span>{t("租约时长")}</span>
@@ -665,6 +676,37 @@ export function PlatformDetailPage() {
                     <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
                       {t("支持反选：以 ! 开头可排除地区（如 !hk）。可与正选混用，最终结果为“先正选再排除”。")}
                     </p>
+                  </div>
+
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="detail-edit-proxy-filter">
+                      {t("代理标注过滤")}
+                    </label>
+                    <Select id="detail-edit-proxy-filter" {...editForm.register("proxy_filter")}>
+                      <option value="any">{t("不限")}</option>
+                      <option value="proxy">{t("仅已标记为代理")}</option>
+                      <option value="clean">{t("仅未标记为代理")}</option>
+                      <option value="unknown">{t("仅未获取标注")}</option>
+                    </Select>
+                    <p className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                      {t("依据 IP 情报数据源的代理标注结果；未启用数据源时全部节点均为“未获取标注”。")}
+                    </p>
+                  </div>
+
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="detail-edit-ip-type">
+                      {t("IP 类型过滤规则")}
+                    </label>
+                    <Textarea
+                      id="detail-edit-ip-type"
+                      rows={5}
+                      placeholder={t("每行一个，如 datacenter / residential / isp / !cdn\n留空表示不限。")}
+                      {...editForm.register("ip_type_filters_text")}
+                    />
+                    <div className="muted" style={{ marginTop: 4, fontSize: 12 }}>
+                      <div>{t("可选值：datacenter、cdn、isp、mobile、residential、commercial、organization、education、government、military、search-engine、corporate-proxy、satellite。")}</div>
+                      <div>{t("普通项表示满足其一，! 开头表示排除。配置了正选项时，未获取类型的节点不会被选中。")}</div>
+                    </div>
                   </div>
 
                   <div className="platform-config-actions">

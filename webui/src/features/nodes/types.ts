@@ -53,6 +53,9 @@ export type NodeListFilters = {
   enabled?: boolean;
   circuit_open?: boolean;
   has_outbound?: boolean;
+  // "" selects nodes without a network type.
+  ip_type?: string;
+  proxy?: "proxy" | "clean" | "unknown";
 };
 
 export type NodeListQuery = NodeListFilters & {

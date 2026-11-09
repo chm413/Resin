@@ -149,6 +149,23 @@ Note: Once enabled, requests without authentication information are rejected ins
   "在 iplocation.net 查看该 IP 详情（新标签页）": "View this IP on iplocation.net (new tab)",
   "在 iplocation.net 查看详情": "View details on iplocation.net",
   "代理标注": "Proxy Flag",
+  "代理标注过滤": "Proxy annotation filter",
+  "仅已标记为代理": "Flagged as proxy only",
+  "仅未标记为代理": "Not flagged only",
+  "仅未获取标注": "Not annotated only",
+  "已标记代理": "Flagged",
+  "未标记代理": "Not flagged",
+  "未获取标注": "Not annotated",
+  "不限": "Any",
+  "依据 IP 情报数据源的代理标注结果；未启用数据源时全部节点均为“未获取标注”。":
+    "Uses the annotation returned by the IP intelligence provider; with no provider configured every node counts as not annotated.",
+  "IP 类型过滤规则": "IP type filter rules",
+  "每行一个，如 datacenter / residential / isp / !cdn\n留空表示不限。":
+    "One per line, e.g. datacenter / residential / isp / !cdn\nLeave empty for no restriction.",
+  "可选值：datacenter、cdn、isp、mobile、residential、commercial、organization、education、government、military、search-engine、corporate-proxy、satellite。":
+    "Values: datacenter, cdn, isp, mobile, residential, commercial, organization, education, government, military, search-engine, corporate-proxy, satellite.",
+  "普通项表示满足其一，! 开头表示排除。配置了正选项时，未获取类型的节点不会被选中。":
+    "Plain entries are OR-ed; a leading ! excludes. When include entries are present, nodes without a type never match.",
   "数据中心": "Data Center",
   "CDN": "CDN",
   "家宽 ISP": "ISP",
