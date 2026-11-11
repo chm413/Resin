@@ -203,7 +203,60 @@ UI 中的数据源下拉只允许选择「已配置 Key」或本身免 Key 的�
 
 接入过程中的 UA、构建标签、超时与限流注意事项见 [订阅接入与排障](subscription-troubleshooting.zh-CN.md)。
 
-## 6. 待确认事项
+## 6. 按代理标注与网络类型筛选
+
+平台（Platform）在原有的节点名正则、地区规则之外，新增两个筛选条件，用于把「干净的家宽出口」「只走机房」这类诉求直接表达出来。
+
+| 条件 | 字段 | 取值 |
+| --- | --- | --- |
+| 代理标注 | `proxy_filter` | `any`（默认）/ `proxy` / `clean` / `unknown` |
+| 网络类型 | `ip_type_filters` | 13 种类型，支持 `!` 排除 |
+
+**代理标注**
+
+- `proxy`：仅 `is_proxy=true`（被数据源标记为代理）
+- `clean`：仅 `is_proxy=false`（明确未被标记）
+- `unknown`：仅未获取标注（未启用数据源，或数据源未返回该字段）
+
+三态互斥，`clean` 不会匹配「未知」。
+
+**网络类型**
+
+- 普通项之间是「或」：`datacenter` + `cdn` 表示二者之一
+- `!` 开头为排除，且排除优先：`datacenter` + `!cdn` 表示数据中心但不要 CDN
+- 配置了正选项时，未获取类型的节点不会被选中（避免脏数据混入）
+
+**执行顺序**（`Platform.evaluateNode`）
+
+```
+禁用 → 健康（outbound 就绪且未熔断） → 节点名正则 → 出口 IP 已知
+     → 代理标注 → 网络类型 → 地区 → 至少一条延迟记录
+```
+
+**WebUI 入口**
+
+- 平台详情 → 配置 → 「代理标注过滤」「IP 类型过滤规则」
+- 节点池 → 筛选栏 → 「IP 类型」「代理标注」（仅影响列表展示，不改变路由）
+
+**示例：只使用干净的家宽 / ISP 出口**
+
+```yaml
+proxy_filter: clean
+ip_type_filters:
+  - residential
+  - isp
+```
+
+**示例：排除被标记为代理的节点，其余不限**
+
+```yaml
+proxy_filter: clean
+ip_type_filters: []
+```
+
+注意：未启用数据源（`RESIN_IP_INTEL_PROVIDER=none`）时，所有节点都是 `unknown` 标注、空类型。此时 `proxy=clean` 与任何正选类型都会筛出空集合，属预期行为。
+
+## 7. 待确认事项
 
 1. 生产环境选用哪个 Provider（推荐先用 `ipapiis` 或 `proxycheck` 小流量验证准确性）。
 2. ~~是否需要把 Provider、Key、TTL 做成 WebUI 的运行时配置~~ → 已完成：数据源/TTL/超时已下沉到运行时配置（热生效），API Key 保留在环境变量，见 4.1。

@@ -36,7 +36,7 @@ It helps shield your services from unstable underlying proxy nodes by aggregatin
 - **Persistent state**: Keeps node health, latency stats, and lease bindings across restarts.
 - **Zero-intrusion sticky access**: Can extract account identity from existing request headers (for example API keys), so clients often need no code changes.
 - **Incremental subscription refresh**: Syncs subscription updates without interrupting current connections.
-- **Flexible node isolation**: Use Platform rules (regex, region, etc.) to build independent proxy pools for different business scenarios.
+- **Flexible node isolation**: Use Platform rules (regex, region, IP type, proxy annotation, …) to build independent proxy pools for different business scenarios.
 
 > [!TIP]
 > You can feed this README and [`DESIGN.md`](DESIGN.md) to AI and ask it anything about the project.
@@ -173,6 +173,22 @@ Japan
 ```
 
 Only the first character is interpreted as a rule prefix; the rest remains a Go regular expression. Escape a literal leading `!` as `\!`.
+
+Beyond name and region, nodes can be filtered by egress IP intelligence (requires an IP intelligence provider, see [doc/IP-INTELLIGENCE.zh-CN.md](doc/IP-INTELLIGENCE.zh-CN.md)):
+
+- **Proxy annotation**: `any` (default) / `proxy` (flagged as proxy only) / `clean` (not flagged only) / `unknown` (not annotated)
+- **IP type**: `datacenter`, `cdn`, `isp`, `mobile`, `residential` and 8 more; plain entries are ORed, a leading `!` excludes
+
+For example, to use only clean residential / ISP egress:
+
+```yaml
+proxy_filter: clean
+ip_type_filters:
+  - residential
+  - isp
+```
+
+The node pool page also exposes "IP Type" and "Proxy annotation" filters for narrowing the list (display only; routing is unaffected).
 
 For forward proxy (HTTP / SOCKS5), include Platform in the auth info. Examples:
 
