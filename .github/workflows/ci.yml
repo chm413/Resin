@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+    tags-ignore:
+      - 'v*'
+  pull_request:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build, vet and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      # webui/dist is embedded with go:embed and is not committed, so the Go
+      # build only works after the frontend has been built.
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Build WebUI
+        working-directory: ./webui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l cmd internal)
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt-ed:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Build
+        run: go build -tags "with_quic with_wireguard with_grpc with_utls with_embedded_tor with_naive_outbound" ./...
+
+      - name: Vet
+        run: go vet -tags "with_quic with_wireguard with_grpc with_utls with_embedded_tor with_naive_outbound" ./...
+
+      - name: Test
+        run: go test -count=1 -tags "with_quic with_wireguard with_grpc with_utls with_embedded_tor with_naive_outbound" ./...
