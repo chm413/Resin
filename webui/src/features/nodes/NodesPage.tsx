@@ -1151,6 +1151,10 @@ export function NodesPage() {
                   </div>
                 </div>
 
+                <p className="muted" style={{ marginTop: 8, fontSize: 12 }}>
+                  {t("IP 情报经节点自身出口查询：仅在出口 IP 变化时自动更新；手动「出口探测」会重新判定。")}
+                </p>
+
                 {detailNode.last_error ? (
                   <div className="callout callout-error">{t("最近错误：{{message}}", { message: detailNode.last_error })}</div>
                 ) : null}

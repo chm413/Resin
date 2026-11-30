@@ -51,7 +51,7 @@ type ipapiISResponse struct {
 	} `json:"company"`
 }
 
-func (p *ipapiISProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict, error) {
+func (p *ipapiISProvider) Lookup(ctx context.Context, ip netip.Addr, do Doer) (Verdict, error) {
 	if !ip.IsValid() {
 		return Verdict{}, fmt.Errorf("ipintel: invalid IP")
 	}
@@ -60,7 +60,7 @@ func (p *ipapiISProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict, e
 		q.Set("key", p.apiKey)
 	}
 	var resp ipapiISResponse
-	if err := getJSON(ctx, p.client, buildURL(p.endpoint, q), &resp); err != nil {
+	if err := getJSON(ctx, p.client, do, buildURL(p.endpoint, q), &resp); err != nil {
 		return Verdict{}, err
 	}
 

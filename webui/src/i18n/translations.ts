@@ -149,6 +149,8 @@ Note: Once enabled, requests without authentication information are rejected ins
   "在 iplocation.net 查看该 IP 详情（新标签页）": "View this IP on iplocation.net (new tab)",
   "在 iplocation.net 查看详情": "View details on iplocation.net",
   "代理标注": "Proxy Flag",
+  "IP 情报经节点自身出口查询：仅在出口 IP 变化时自动更新；手动「出口探测」会重新判定。":
+    "IP intelligence is looked up through the node's own egress: it refreshes automatically only when the egress IP changes, and a manual \"Egress probe\" re-runs the check.",
   "代理标注过滤": "Proxy annotation filter",
   "仅已标记为代理": "Flagged as proxy only",
   "仅未标记为代理": "Not flagged only",

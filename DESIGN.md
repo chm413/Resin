@@ -414,6 +414,8 @@ Resin 使用计数器熔断机制保护系统稳定性。
 	* 记录本次网络请求的结果。调用 `RecordResult(id, true/false)`。
   * 如果成功，作为副作用，会更新对 Cloudflare 的延迟统计，调用 `RecordLatency(id, "cloudflare.com", &latency)`。
 	* 无论成功或失败，都会调用 `UpdateNodeEgressIP` 记录尝试时间；成功时携带解析后的 `ip`，失败时传 `nil`。
+  * 出口 IP 情报（网络类型 / 代理标注）的查询请求同样通过该节点自身的出口发起，与出口 IP 探测共用同一条出口路径；不使用 Resin 本机网络，因此这部分查询流量从节点出口离开。
+  * 情报查询只在**出口 IP 发生变化**（或该节点尚无此地址的画像）时触发。出口 IP 未变时直接复用已有画像，不做周期性刷新；同一出口 IP 在全局判定缓存中命中时也不会发起请求。
 
 #### 主动延迟探测
 * 目标：全局节点池所有节点。
@@ -1771,6 +1773,8 @@ Response：
 
 返回 cloudflare.com 在 TD-EWMA 后的延迟 `latency_ewma_ms`、出口 IP `egress_ip` 与地区 `region`。
 
+该接口是运维手动动作：即使出口 IP 未变化，也会重新执行一次出口 IP 情报判定。后台定时探测不会这样做——它只在出口 IP 变化时判定。若该出口 IP 的判定结果仍在全局缓存有效期内，则直接复用缓存结果，不重复请求数据源。
+
 #### 触发节点延迟探测（Action）
 
 **POST** `/nodes/{node_hash}/actions/probe-latency`
@@ -2362,6 +2366,8 @@ GeoIP 与订阅的下载都有错误重试的需求。
 * `RESIN_IP_INTEL_API_KEY_<PROVIDER>`：按数据源单独配置的 Key（如 `RESIN_IP_INTEL_API_KEY_PROXYCHECK`、`RESIN_IP_INTEL_API_KEY_IPAPIIS`），优先于共用 Key，便于运行时切换数据源而无需重启。API Key 不进入运行时配置、不落库、不出现在任何 API 响应中。
 * `RESIN_IP_INTEL_TIMEOUT`：单次 IP 情报查询超时的初始值（运行时字段 `ip_intel_timeout` 可改）。默认 "8s"。
 * `RESIN_IP_INTEL_CACHE_TTL`：同一出口 IP 查询结果缓存时长的初始值（运行时字段 `ip_intel_cache_ttl` 可改）。默认 "24h"。
+  * 该缓存按**出口 IP** 建立并在全局共享：不同节点的出口 IP 相同时复用同一条结果。
+  * 后台探针只在出口 IP 变化时查询，因此该 TTL 只决定“同一个 IP 再次被查询时能否复用”，不会驱动任何周期性刷新。切换数据源会清空该缓存，但已有节点画像不会自动重查；需要对节点手动执行一次「出口探测」或等待其出口 IP 变化。
 * `RESIN_NODE_DNS_UPSTREAMS`：Resin 托管节点域名解析上游，JSON 字符串数组。默认值为 `["https://doh.pub/dns-query","https://dns.alidns.com/dns-query","tls://223.5.5.5?sni=dns.alidns.com","local"]`；设置后完全按数组顺序作为 failover 链。仅作用于内部 sing-box builder 解析节点域名，不影响订阅下载、GeoIP 下载等其他资源下载路径。
   * 支持：`local`、`udp://host[:port]`、`tcp://host[:port]`、`tls://host[:port]?sni=name`、`quic://host[:port]?sni=name`、`https://host[:port][/path]?sni=name&bootstrap=local`、`h3://host[:port][/path]?sni=name&bootstrap=local`。
   * 默认端口由传输类型决定：UDP/TCP 为 53，DoT/DoQ 为 853，DoH/H3 为 443；DoH/H3 默认路径为 `/dns-query`。

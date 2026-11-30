@@ -3,9 +3,11 @@ package ipintel
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,15 +47,19 @@ func TestParseNetworkType(t *testing.T) {
 }
 
 type fakeProvider struct {
-	name  string
-	calls int
-	v     Verdict
-	err   error
+	name     string
+	calls    int
+	v        Verdict
+	err      error
+	seenDoer Doer
+	seenCtx  context.Context
 }
 
 func (f *fakeProvider) Name() string { return f.name }
-func (f *fakeProvider) Lookup(_ context.Context, _ netip.Addr) (Verdict, error) {
+func (f *fakeProvider) Lookup(ctx context.Context, _ netip.Addr, do Doer) (Verdict, error) {
 	f.calls++
+	f.seenDoer = do
+	f.seenCtx = ctx
 	return f.v, f.err
 }
 
@@ -141,7 +147,7 @@ func TestIPAPIISProvider_ParsesFlags(t *testing.T) {
 
 	p := newIPAPIISProvider("test-key", time.Second)
 	p.endpoint = srv.URL
-	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.12"))
+	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.12"), nil)
 	if err != nil {
 		t.Fatalf("lookup: %v", err)
 	}
@@ -164,7 +170,7 @@ func TestIPInfoProvider_NoPrivacyBlockMeansUnknown(t *testing.T) {
 
 	p := newIPInfoProvider("", time.Second)
 	p.endpoint = srv.URL
-	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.13"))
+	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.13"), nil)
 	if err != nil {
 		t.Fatalf("lookup: %v", err)
 	}
@@ -186,7 +192,7 @@ func TestProxyCheckProvider_ParsesVerdict(t *testing.T) {
 
 	p := newProxyCheckProvider("k", time.Second)
 	p.endpoint = srv.URL
-	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.14"))
+	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.14"), nil)
 	if err != nil {
 		t.Fatalf("lookup: %v", err)
 	}
@@ -210,7 +216,7 @@ func TestProxyCheckProvider_ProxyNoMapsNetworkType(t *testing.T) {
 
 	p := newProxyCheckProvider("k", time.Second)
 	p.endpoint = srv.URL
-	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.15"))
+	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.15"), nil)
 	if err != nil {
 		t.Fatalf("lookup: %v", err)
 	}
@@ -333,5 +339,95 @@ func TestService_SettingsNoneDisablesProvider(t *testing.T) {
 	}
 	if st := svc.Status(); st.Active || st.Provider != "none" {
 		t.Fatalf("unexpected status: %+v", st)
+	}
+}
+
+// --- request path injection (node egress) ---
+
+// stubDoer stands in for a node-backed HTTP client: it records requests and
+// answers with a canned body, so a test can prove the provider used the
+// supplied request path instead of its own endpoint.
+type stubDoer struct {
+	calls int
+	body  string
+	err   error
+}
+
+func (d *stubDoer) Do(*http.Request) (*http.Response, error) {
+	d.calls++
+	if d.err != nil {
+		return nil, d.err
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(d.body)),
+	}, nil
+}
+
+func TestService_ClassifyViaRoutesLookupThroughDoer(t *testing.T) {
+	p := newIPInfoProvider("", time.Second)
+	// Unroutable endpoint: the provider's own client must never be used.
+	p.endpoint = "http://127.0.0.1:1/"
+	do := &stubDoer{body: `{"ip":"203.0.113.31","company":{"type":"isp"}}`}
+	svc := NewService(Config{
+		Provider:  p,
+		CacheTTL:  time.Hour,
+		GeoLookup: func(netip.Addr) (string, string) { return "hk", "hk" },
+	})
+
+	res := svc.ClassifyVia(context.Background(), netip.MustParseAddr("203.0.113.31"), do)
+	if do.calls != 1 {
+		t.Fatalf("provider requests through the doer: got %d want 1", do.calls)
+	}
+	if res.Type != TypeISP {
+		t.Fatalf("type: got %q want %q", res.Type, TypeISP)
+	}
+}
+
+// A repeated egress IP must reuse the cached verdict instead of re-querying the
+// provider, which is what keeps steady-state probes free of lookup traffic.
+func TestService_ClassifyViaReusesVerdictForRepeatedIP(t *testing.T) {
+	proxy := true
+	fp := &fakeProvider{name: "fake", v: Verdict{IsProxy: &proxy, Source: "fake"}}
+	svc := NewService(Config{Provider: fp, CacheTTL: time.Hour})
+	ip := netip.MustParseAddr("203.0.113.32")
+
+	svc.ClassifyVia(context.Background(), ip, &stubDoer{})
+	second := &stubDoer{}
+	res := svc.ClassifyVia(context.Background(), ip, second)
+
+	if fp.calls != 1 {
+		t.Fatalf("provider calls for a repeated address: got %d want 1", fp.calls)
+	}
+	if second.calls != 0 {
+		t.Fatalf("cached verdict must not issue a request, got %d", second.calls)
+	}
+	if res.ProxyFlag != ProxyYes {
+		t.Fatalf("cached verdict lost the proxy flag: %+v", res)
+	}
+}
+
+// The provider timeout lives in the provider's own client on the direct path;
+// an injected request path has no such client, so the service bounds the
+// context instead.
+func TestService_ClassifyViaAppliesProviderTimeout(t *testing.T) {
+	fp := &fakeProvider{name: "fake"}
+	svc := NewService(Config{
+		CacheTTL: time.Hour,
+		KeyFor:   func(string) string { return "test-key" },
+		Settings: func() Settings {
+			return Settings{Provider: "fake", Timeout: 50 * time.Millisecond, CacheTTL: time.Hour}
+		},
+		NewProvider: func(string, string, time.Duration) (Provider, error) { return fp, nil },
+	})
+
+	svc.ClassifyVia(context.Background(), netip.MustParseAddr("203.0.113.33"), &stubDoer{})
+
+	if fp.seenCtx == nil {
+		t.Fatal("provider was never called")
+	}
+	if _, ok := fp.seenCtx.Deadline(); !ok {
+		t.Fatal("ClassifyVia must bound the provider request when a timeout is configured")
 	}
 }

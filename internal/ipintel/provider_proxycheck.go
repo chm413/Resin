@@ -41,7 +41,7 @@ type proxyCheckEntry struct {
 	Provider string `json:"provider"`
 }
 
-func (p *proxyCheckProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict, error) {
+func (p *proxyCheckProvider) Lookup(ctx context.Context, ip netip.Addr, do Doer) (Verdict, error) {
 	if !ip.IsValid() {
 		return Verdict{}, fmt.Errorf("ipintel: invalid IP")
 	}
@@ -55,7 +55,7 @@ func (p *proxyCheckProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict
 	}
 	endpoint := strings.TrimSuffix(p.endpoint, "/") + "/" + ip.String()
 	raw := make(map[string]json.RawMessage)
-	if err := getJSON(ctx, p.client, buildURL(endpoint, q), &raw); err != nil {
+	if err := getJSON(ctx, p.client, do, buildURL(endpoint, q), &raw); err != nil {
 		return Verdict{}, err
 	}
 

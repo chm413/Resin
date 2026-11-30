@@ -60,7 +60,7 @@ var iplocationCardRE = regexp.MustCompile(`(?s)<p class="site-eyebrow">([^<]+)</
 
 var iplocationTagRE = regexp.MustCompile(`(?s)<[^>]*>`)
 
-func (p *iplocationProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict, error) {
+func (p *iplocationProvider) Lookup(ctx context.Context, ip netip.Addr, do Doer) (Verdict, error) {
 	if !ip.IsValid() {
 		return Verdict{}, fmt.Errorf("ipintel: invalid IP")
 	}
@@ -72,7 +72,7 @@ func (p *iplocationProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict
 	req.Header.Set("User-Agent", iplocationBrowserUA)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 
-	resp, err := p.client.Do(req)
+	resp, err := doRequest(do, p.client, req)
 	if err != nil {
 		return Verdict{}, err
 	}

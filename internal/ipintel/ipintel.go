@@ -188,12 +188,13 @@ type Verdict struct {
 	Source       string
 }
 
-// Provider looks up reputation data for an address.
+// Provider looks up reputation data for an address. do, when non-nil, carries
+// the request path for the lookup (see Doer).
 type Provider interface {
 	// Name identifies the provider in results and logs.
 	Name() string
 	// Lookup returns a verdict. Implementations should honour ctx.
-	Lookup(ctx context.Context, ip netip.Addr) (Verdict, error)
+	Lookup(ctx context.Context, ip netip.Addr, do Doer) (Verdict, error)
 }
 
 // GeoLookup returns (observed country, registered country) for an address.
@@ -403,12 +404,27 @@ func (s *Service) Status() Status {
 	}
 }
 
-// Classify returns the full profile for an address. Provider failures are
-// non-fatal: the geo fields are still returned and the proxy flag stays
-// unknown. Errors are deliberately not surfaced to callers — probe workers
-// only log at a coarse level — but they are cached to avoid hammering a
-// failing endpoint.
+// Classify returns the full profile for an address, using the provider's own
+// network path.
 func (s *Service) Classify(ctx context.Context, ip netip.Addr) Result {
+	return s.classify(ctx, ip, nil)
+}
+
+// ClassifyVia is Classify with an explicit request path: every provider request
+// runs through do (for example the outbound of the proxy node whose egress is
+// being classified) instead of the provider's built-in client.
+//
+// The verdict cache is shared with Classify and keyed by IP, so a repeated
+// egress IP reuses the previous verdict without issuing any request.
+func (s *Service) ClassifyVia(ctx context.Context, ip netip.Addr, do Doer) Result {
+	return s.classify(ctx, ip, do)
+}
+
+// classify is the shared implementation. Provider failures are non-fatal: the
+// geo fields are still returned and the proxy flag stays unknown. Errors are
+// deliberately not surfaced to callers — probe workers only log at a coarse
+// level — but they are cached to avoid hammering a failing endpoint.
+func (s *Service) classify(ctx context.Context, ip netip.Addr, do Doer) Result {
 	res := Result{IP: ip, ObservedAt: s.now()}
 	if !ip.IsValid() {
 		return res
@@ -429,7 +445,13 @@ func (s *Service) Classify(ctx context.Context, ip netip.Addr) Result {
 		return cached
 	}
 
-	verdict, err := st.provider.Lookup(ctx, ip)
+	// The provider client owns the timeout on the direct path; an injected Doer
+	// (for example a node-backed client) does not, so bound the context here.
+	lookupCtx, cancel := withLookupTimeout(ctx, st.timeout)
+	if cancel != nil {
+		defer cancel()
+	}
+	verdict, err := st.provider.Lookup(lookupCtx, ip, do)
 	now := s.now()
 	if err != nil {
 		st.storeCache(ip, res, err, now)
@@ -438,6 +460,18 @@ func (s *Service) Classify(ctx context.Context, ip netip.Addr) Result {
 	applyVerdict(&res, verdict, now)
 	st.storeCache(ip, res, nil, now)
 	return res
+}
+
+// withLookupTimeout bounds one provider request when a timeout is configured.
+// A nil cancel means ctx is used unchanged.
+func withLookupTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout <= 0 {
+		return ctx, nil
+	}
+	return context.WithTimeout(ctx, timeout)
 }
 
 func (st *lookupState) loadCache(ip netip.Addr, now time.Time) (Result, bool) {

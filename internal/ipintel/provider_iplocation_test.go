@@ -121,7 +121,7 @@ func TestIPLocationProvider_RequestShape(t *testing.T) {
 
 	p := newIPLocationProvider(time.Second)
 	p.endpoint = srv.URL
-	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.30"))
+	v, err := p.Lookup(context.Background(), netip.MustParseAddr("203.0.113.30"), nil)
 	if err != nil {
 		t.Fatalf("lookup: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestIPLocationProvider_Live(t *testing.T) {
 		t.Skip("set RESIN_LIVE_IPLOCATION_TEST=1 to run the live scrape test")
 	}
 	p := newIPLocationProvider(20 * time.Second)
-	v, err := p.Lookup(context.Background(), netip.MustParseAddr("1.1.1.1"))
+	v, err := p.Lookup(context.Background(), netip.MustParseAddr("1.1.1.1"), nil)
 	if err != nil {
 		t.Fatalf("live lookup: %v", err)
 	}

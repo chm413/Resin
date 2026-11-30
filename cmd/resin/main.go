@@ -329,8 +329,24 @@ func newTopologyRuntime(
 		MaxEgressTestInterval: func() time.Duration {
 			return time.Duration(runtimeConfigSnapshot(runtimeCfg).MaxEgressTestInterval)
 		},
-		IPLookup: func(ctx context.Context, ip netip.Addr) node.IPProfile {
-			r := ipIntelSvc.Classify(ctx, ip)
+		IPLookup: func(ctx context.Context, hash node.Hash, ip netip.Addr) node.IPProfile {
+			// Classify the address through the node's own outbound: the lookup
+			// shares the egress path with the probe that discovered it, so no
+			// intelligence traffic leaves from Resin's own address and the
+			// verdict describes what target sites actually see.
+			entry, ok := pool.GetEntry(hash)
+			if !ok {
+				return node.IPProfile{}
+			}
+			outboundPtr := entry.Outbound.Load()
+			if outboundPtr == nil {
+				return node.IPProfile{}
+			}
+			client := netutil.NewOutboundHTTPClient(*outboundPtr, netutil.OutboundHTTPOptions{})
+			if client == nil {
+				return node.IPProfile{}
+			}
+			r := ipIntelSvc.ClassifyVia(ctx, ip, client)
 			return node.IPProfile{
 				IP:                r.IP,
 				Type:              r.Type,

@@ -36,19 +36,10 @@ type OutboundHTTPOptions struct {
 	OnConnLifecycle func(op ConnLifecycleOp)
 }
 
-// HTTPGetViaOutbound executes an HTTP GET through the provided outbound.
-// Timeout and cancellation are controlled solely by ctx.
-func HTTPGetViaOutbound(
-	ctx context.Context,
-	outbound adapter.Outbound,
-	url string,
-	opts OutboundHTTPOptions,
-) ([]byte, time.Duration, error) {
-	if outbound == nil {
-		return nil, 0, fmt.Errorf("outbound fetch: outbound is nil")
-	}
-
-	transport := &http.Transport{
+// NewOutboundTransport builds an http.Transport whose dials are opened through
+// outbound, so every request made with it exits through that proxy node.
+func NewOutboundTransport(outbound adapter.Outbound, opts OutboundHTTPOptions) *http.Transport {
+	return &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			conn, err := outbound.DialContext(ctx, network, M.ParseSocksaddr(addr))
 			if err != nil {
@@ -63,6 +54,33 @@ func HTTPGetViaOutbound(
 		DisableKeepAlives: true,
 		ForceAttemptHTTP2: true,
 	}
+}
+
+// NewOutboundHTTPClient builds an http.Client that routes every request through
+// outbound. Callers own the timeout: either via the request context or by
+// setting client.Timeout.
+//
+// Returns nil when outbound is nil so callers can decide how to degrade.
+func NewOutboundHTTPClient(outbound adapter.Outbound, opts OutboundHTTPOptions) *http.Client {
+	if outbound == nil {
+		return nil
+	}
+	return &http.Client{Transport: NewOutboundTransport(outbound, opts)}
+}
+
+// HTTPGetViaOutbound executes an HTTP GET through the provided outbound.
+// Timeout and cancellation are controlled solely by ctx.
+func HTTPGetViaOutbound(
+	ctx context.Context,
+	outbound adapter.Outbound,
+	url string,
+	opts OutboundHTTPOptions,
+) ([]byte, time.Duration, error) {
+	if outbound == nil {
+		return nil, 0, fmt.Errorf("outbound fetch: outbound is nil")
+	}
+
+	transport := NewOutboundTransport(outbound, opts)
 
 	client := &http.Client{
 		Transport: transport,

@@ -995,7 +995,7 @@ func TestProbeEgress_EnrichesIPProfile(t *testing.T) {
 		Fetcher: func(_ node.Hash, _ string) ([]byte, time.Duration, error) {
 			return traceBody, 10 * time.Millisecond, nil
 		},
-		IPLookup: func(_ context.Context, ip netip.Addr) node.IPProfile {
+		IPLookup: func(_ context.Context, _ node.Hash, ip netip.Addr) node.IPProfile {
 			return node.IPProfile{
 				IP:                ip,
 				Type:              node.IPTypeDatacenter,
@@ -1017,5 +1017,107 @@ func TestProbeEgress_EnrichesIPProfile(t *testing.T) {
 	}
 	if profile.RegisteredCountry != "us" {
 		t.Fatalf("registered country: got %q want us", profile.RegisteredCountry)
+	}
+}
+
+// newIPProfileProbePool builds a pool with one outbound-ready node.
+func newIPProfileProbePool(t *testing.T) (*topology.GlobalNodePool, node.Hash, *node.NodeEntry) {
+	t.Helper()
+	pool := topology.NewGlobalNodePool(topology.PoolConfig{
+		MaxLatencyTableEntries: 16,
+		MaxConsecutiveFailures: func() int { return 3 },
+	})
+	hash := node.HashFromRawOptions([]byte(`{"type":"egress-profile"}`))
+	pool.AddNodeFromSub(hash, []byte(`{"type":"egress-profile"}`), "sub1")
+	entry, ok := pool.GetEntry(hash)
+	if !ok {
+		t.Fatal("entry not found")
+	}
+	storeOutbound(entry)
+	return pool, hash, entry
+}
+
+// An unchanged egress IP must reuse the stored verdict instead of querying the
+// provider again on every probe cycle.
+func TestProbeEgress_ReusesProfileWhenEgressIPUnchanged(t *testing.T) {
+	pool, hash, entry := newIPProfileProbePool(t)
+
+	lookups := 0
+	mgr := NewProbeManager(ProbeConfig{
+		Pool: pool,
+		Fetcher: func(_ node.Hash, _ string) ([]byte, time.Duration, error) {
+			return []byte("ip=203.0.113.61\nloc=HK"), time.Millisecond, nil
+		},
+		IPLookup: func(_ context.Context, _ node.Hash, ip netip.Addr) node.IPProfile {
+			lookups++
+			return node.IPProfile{IP: ip, Type: node.IPTypeDatacenter, ObservedAt: time.Now()}
+		},
+	})
+
+	mgr.probeEgress(hash, entry)
+	mgr.probeEgress(hash, entry)
+
+	if lookups != 1 {
+		t.Fatalf("IP lookups for an unchanged egress IP: got %d want 1", lookups)
+	}
+	if got := entry.GetIPProfile().Type; got != node.IPTypeDatacenter {
+		t.Fatalf("stored profile must survive the second probe, got type %q", got)
+	}
+}
+
+// A new egress IP must trigger exactly one fresh classification.
+func TestProbeEgress_ReclassifiesWhenEgressIPChanges(t *testing.T) {
+	pool, hash, entry := newIPProfileProbePool(t)
+
+	var traceIP atomic.Value
+	traceIP.Store("203.0.113.70")
+	lookups := 0
+	mgr := NewProbeManager(ProbeConfig{
+		Pool: pool,
+		Fetcher: func(_ node.Hash, _ string) ([]byte, time.Duration, error) {
+			return []byte("ip=" + traceIP.Load().(string) + "\nloc=HK"), time.Millisecond, nil
+		},
+		IPLookup: func(_ context.Context, _ node.Hash, ip netip.Addr) node.IPProfile {
+			lookups++
+			return node.IPProfile{IP: ip, Type: node.IPTypeDatacenter, ObservedAt: time.Now()}
+		},
+	})
+
+	mgr.probeEgress(hash, entry)
+	traceIP.Store("203.0.113.71")
+	mgr.probeEgress(hash, entry)
+
+	if lookups != 2 {
+		t.Fatalf("IP lookups after the egress IP changed: got %d want 2", lookups)
+	}
+	if got := entry.GetIPProfile().IP.String(); got != "203.0.113.71" {
+		t.Fatalf("profile must describe the new address, got %q", got)
+	}
+}
+
+// The synchronous operator action always refreshes the verdict.
+func TestProbeEgressSync_ForcesProfileRefresh(t *testing.T) {
+	pool, _, entry := newIPProfileProbePool(t)
+	hash := entry.Hash
+
+	lookups := 0
+	mgr := NewProbeManager(ProbeConfig{
+		Pool: pool,
+		Fetcher: func(_ node.Hash, _ string) ([]byte, time.Duration, error) {
+			return []byte("ip=203.0.113.80\nloc=HK"), time.Millisecond, nil
+		},
+		IPLookup: func(_ context.Context, _ node.Hash, ip netip.Addr) node.IPProfile {
+			lookups++
+			return node.IPProfile{IP: ip, Type: node.IPTypeDatacenter, ObservedAt: time.Now()}
+		},
+	})
+
+	for i := 0; i < 2; i++ {
+		if _, err := mgr.ProbeEgressSync(hash); err != nil {
+			t.Fatalf("ProbeEgressSync #%d: %v", i+1, err)
+		}
+	}
+	if lookups != 2 {
+		t.Fatalf("a manual probe must refresh the verdict: got %d lookups want 2", lookups)
 	}
 }

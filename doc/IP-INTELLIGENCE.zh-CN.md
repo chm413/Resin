@@ -60,13 +60,13 @@
 | `internal/geoip/geoip.go` | 区域字段（`ip_observed_region` / `ip_registered_region`） |
 | `internal/ipintel/` | 类型判定服务、Provider 接口、四种内置适配器 |
 | `internal/node/ipprofile.go` | 节点运行时 IP 画像（原子字段） |
-| `internal/probe/manager.go` | 出口探测成功后调用 `IPLookup` 富化并写回节点 |
+| `internal/probe/manager.go` | 出口探测成功后调用 `IPLookup` 富化并写回节点（查询走节点自身出口，且仅在出口 IP 变化时触发） |
 | `internal/topology/pool.go` | `UpdateNodeIPProfile`；出口 IP 变化时自动清空旧画像 |
 | `internal/state/migrations/cache/000003_node_ip_profile.*` | `nodes_dynamic` 新增画像列 |
 | `internal/service/control_plane_platform.go` | 节点 API 输出 `ip_type` / `is_proxy` / `proxy_*` 等字段 |
 | `webui/src/features/nodes/` | 列表与详情展示网络类型徽章与「代理/干净」 |
 
-数据流：`出口探测 → Cloudflare trace 得到 IP → （可选）Provider 查询 usage type → 写节点 → 落 cache.db → API/UI`。区域字段仍由本地 mmdb 提供。
+数据流：`出口探测 → Cloudflare trace 得到 IP → 出口 IP 变化时才发起 Provider 查询（请求经该节点出口发出）→ 写节点 → 落 cache.db → API/UI`。区域字段仍由本地 mmdb 提供。
 
 ## 3. 可选数据源对比（待确认）
 
@@ -129,6 +129,13 @@ RESIN_GEOIP_DB_DIGEST=sha256:<64位十六进制>
 | 网络类型判定 | Provider（`none` 时不可用） | 随数据源启用/关闭 |
 
 运行时字段通过 `PATCH /api/v1/system/config` 或 WebUI「系统设置 → 出口 IP 情报」修改，落库到 `state.db`，重启后保持。切换数据源会重建 Provider 并清空该数据源的查询缓存，避免把 A 数据源的结论当成 B 的。
+
+### 4.1.1 查询路径与更新时机
+
+- **查询走节点出口**：判定请求不再从 Resin 本机网络发出，而是通过与出口 IP 探测相同的路径——该节点自己的 outbound——发出。因此查询流量从节点出口离开，目标站点/数据源看到的是节点地址，而不是 Resin 服务器地址。
+- **只在出口 IP 变化时查**：出口探测每次仍然执行（它负责发现地址变化与健康反馈），但判定查询只在「该节点没有当前出口 IP 的画像」或「出口 IP 变了」时发起。出口 IP 未变则直接复用已有画像，**没有周期性刷新**。
+- **重复出口 IP 复用结果**：判定结果按出口 IP 在服务内全局缓存，不同节点出口 IP 相同时复用同一条结果，不会重复计费。
+- **手动探测会重新判定**：`POST /api/v1/nodes/{hash}/actions/probe-egress`（WebUI 节点详情的「出口探测」）是显式运维动作，即使出口 IP 未变也会重新执行一次判定；若该 IP 的结果仍在缓存有效期内则直接复用（不重复计费）。切换数据源会清空缓存，因此切换后点一次该动作即可用新数据源刷新已有节点。
 
 环境变量只作为**初始值**：数据库里没有持久化配置、或对应字段为空时才会采用。一旦在 UI 改过，以持久化值为准。
 

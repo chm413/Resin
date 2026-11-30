@@ -45,7 +45,7 @@ type ipinfoResponse struct {
 	} `json:"company"`
 }
 
-func (p *ipinfoProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict, error) {
+func (p *ipinfoProvider) Lookup(ctx context.Context, ip netip.Addr, do Doer) (Verdict, error) {
 	if !ip.IsValid() {
 		return Verdict{}, fmt.Errorf("ipintel: invalid IP")
 	}
@@ -55,7 +55,7 @@ func (p *ipinfoProvider) Lookup(ctx context.Context, ip netip.Addr) (Verdict, er
 	}
 	var resp ipinfoResponse
 	endpoint := strings.TrimSuffix(p.endpoint, "/") + "/" + ip.String() + "/json"
-	if err := getJSON(ctx, p.client, buildURL(endpoint, q), &resp); err != nil {
+	if err := getJSON(ctx, p.client, do, buildURL(endpoint, q), &resp); err != nil {
 		return Verdict{}, err
 	}
 	// Company type is available on every plan; privacy detection is not.

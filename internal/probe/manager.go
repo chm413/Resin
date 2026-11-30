@@ -21,6 +21,12 @@ import (
 // response body and TLS handshake latency. This is injectable for testing.
 type Fetcher func(hash node.Hash, url string) (body []byte, latency time.Duration, err error)
 
+// IPLookupFunc derives IP intelligence (network type, proxy flags) for an egress
+// IP observed on the given node. Production wiring sends the provider request
+// through that node's own outbound, so the lookup shares the egress path with
+// the probe that produced the address. Nil disables enrichment.
+type IPLookupFunc func(ctx context.Context, hash node.Hash, ip netip.Addr) node.IPProfile
+
 // ProbeConfig configures the ProbeManager.
 // Field names align 1:1 with RuntimeConfig to prevent mis-wiring.
 type ProbeConfig struct {
@@ -33,10 +39,9 @@ type ProbeConfig struct {
 	// Fetcher executes HTTP via node hash. Injectable for testing.
 	Fetcher Fetcher
 
-	// IPLookup derives IP-type intelligence (native/broadcast, proxy flags)
-	// for an egress IP. Nil disables enrichment; the node then only keeps the
-	// raw egress IP/region.
-	IPLookup func(ctx context.Context, ip netip.Addr) node.IPProfile
+	// IPLookup derives IP-type intelligence for an egress IP, through the node.
+	// Nil disables enrichment; the node then only keeps the raw egress IP/region.
+	IPLookup IPLookupFunc
 
 	// Interval thresholds — closures for hot-reload from RuntimeConfig.
 	MaxEgressTestInterval           func() time.Duration
@@ -64,7 +69,7 @@ type ProbeManager struct {
 	stopOnce    sync.Once
 	wg          sync.WaitGroup
 	fetcher     Fetcher
-	ipLookup    func(ctx context.Context, ip netip.Addr) node.IPProfile
+	ipLookup    IPLookupFunc
 	workerCount int
 	taskQueue   *probeTaskQueue
 	taskStates  *xsync.Map[probeTaskKey, *probeTaskState]
@@ -377,7 +382,7 @@ func (m *ProbeManager) ProbeEgressSync(hash node.Hash) (*EgressProbeResult, erro
 		m.onProbeEvent("egress")
 	}
 
-	ip, stage, err := m.performEgressProbe(hash)
+	ip, stage, err := m.performEgressProbe(hash, true)
 	if err != nil {
 		if stage == egressProbeParseError {
 			return nil, fmt.Errorf("parse egress IP: %w", err)
@@ -779,7 +784,7 @@ func (m *ProbeManager) probeEgress(hash node.Hash, entry *node.NodeEntry) {
 		m.onProbeEvent("egress")
 	}
 
-	_, stage, err := m.performEgressProbe(hash)
+	_, stage, err := m.performEgressProbe(hash, false)
 	if err != nil {
 		if stage == egressProbeParseError {
 			log.Printf("[probe] parse egress IP for %s: %v", hash.Hex(), err)
@@ -812,7 +817,7 @@ func (m *ProbeManager) probeLatency(hash node.Hash, entry *node.NodeEntry, testU
 	}
 }
 
-func (m *ProbeManager) performEgressProbe(hash node.Hash) (netip.Addr, egressProbeErrorStage, error) {
+func (m *ProbeManager) performEgressProbe(hash node.Hash, forceIPIntel bool) (netip.Addr, egressProbeErrorStage, error) {
 	body, latency, err := m.fetcher(hash, egressTraceURL)
 	if err != nil {
 		m.pool.RecordResult(hash, false)
@@ -831,18 +836,37 @@ func (m *ProbeManager) performEgressProbe(hash node.Hash) (netip.Addr, egressPro
 		return netip.Addr{}, egressProbeParseError, err
 	}
 	m.pool.UpdateNodeEgressIP(hash, &ip, loc)
-	m.enrichIPProfile(hash, ip)
+	m.enrichIPProfile(hash, ip, forceIPIntel)
 	return ip, egressProbeNoError, nil
 }
 
-// enrichIPProfile derives and stores native/broadcast + proxy intelligence for
-// a freshly observed egress IP. Failures are non-fatal: the raw egress IP has
-// already been persisted.
-func (m *ProbeManager) enrichIPProfile(hash node.Hash, ip netip.Addr) {
+// enrichIPProfile derives and stores the IP intelligence for an observed egress
+// IP.
+//
+// The lookup runs through the node itself (same egress path as the probe), and
+// it only runs when the node has no profile for that address yet — an unchanged
+// egress IP reuses the previous verdict instead of re-querying the provider on
+// every probe. UpdateNodeEgressIP clears the profile when the address changes,
+// which is what re-arms this check.
+//
+// forceIPIntel is set by explicit operator actions (the synchronous
+// probe-egress API), which always refresh the verdict; background scanning
+// never does.
+func (m *ProbeManager) enrichIPProfile(hash node.Hash, ip netip.Addr, forceIPIntel bool) {
 	if m.ipLookup == nil {
 		return
 	}
-	profile := m.ipLookup(context.Background(), ip)
+	entry, ok := m.pool.GetEntry(hash)
+	if !ok {
+		return
+	}
+	if !forceIPIntel {
+		if profile := entry.GetIPProfile(); profile.IP == ip && !profile.ObservedAt.IsZero() {
+			// Same address, already classified: reuse the stored result.
+			return
+		}
+	}
+	profile := m.ipLookup(context.Background(), hash, ip)
 	profile.IP = ip
 	m.pool.UpdateNodeIPProfile(hash, profile)
 }
