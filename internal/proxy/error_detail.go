@@ -122,6 +122,11 @@ func extractErrnoCode(err error) string {
 }
 
 func normalizeErrno(errno syscall.Errno) string {
+	// Platform-specific spellings first: Windows reports raw Winsock codes for
+	// socket errors, which never equal the APPLICATION_ERROR-based constants.
+	if name, ok := platformErrnoName(errno); ok {
+		return name
+	}
 	switch errno {
 	case syscall.ECONNREFUSED:
 		return "ECONNREFUSED"
