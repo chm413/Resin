@@ -302,8 +302,19 @@ func TestRouteRequest_SameIPRotationMissRecreatesLease(t *testing.T) {
 	if newLease.NodeHash != replacementHash {
 		t.Fatalf("lease node not updated: got=%s want=%s", newLease.NodeHash.Hex(), replacementHash.Hex())
 	}
-	if newLease.ExpiryNs == oldExpiry {
-		t.Fatalf("recreated lease must have new expiry, still got old %d", oldExpiry)
+	// The recreated lease must carry a fresh TTL. Assert the lease's own
+	// invariant instead of comparing two wall-clock samples: on Windows a
+	// coarse system clock can return the same nanosecond twice, so a
+	// `newExpiry != oldExpiry` check is not a reliable signal that the lease
+	// was rebuilt.
+	if newLease.CreatedAtNs == 0 {
+		t.Fatal("recreated lease must record its creation time")
+	}
+	if wantExpiry := newLease.CreatedAtNs + plat.StickyTTLNs; newLease.ExpiryNs != wantExpiry {
+		t.Fatalf(
+			"recreated lease must be issued for the platform TTL: got expiry=%d want=%d (created=%d ttl=%d)",
+			newLease.ExpiryNs, wantExpiry, newLease.CreatedAtNs, plat.StickyTTLNs,
+		)
 	}
 	if got := state.IPLoadStats.Get(oldLease.EgressIP); got != 0 {
 		t.Fatalf("old egress ip load should be 0, got %d", got)

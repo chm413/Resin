@@ -481,7 +481,10 @@ func TestSingboxBuilder_ParseExtendedProtocols(t *testing.T) {
 				"private_key":"eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=",
 				"peer_public_key":"Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo="
 			}`),
-			missingFeatureHint: "WireGuard is not included in this build",
+			// Without with_gvisor the error is "gVisor is not included in this
+			// build"; without with_wireguard it is "WireGuard is not included
+			// in this build". Both mean "not supported by this build".
+			missingFeatureHint: "is not included in this build",
 		},
 		{
 			name: "hysteria",
@@ -597,7 +600,10 @@ func TestSingboxBuilder_ParseDomainServerProtocols(t *testing.T) {
 				"private_key":"eCtXsJZ27+4PbhDkHnB923tkUn2Gj59wZw5wFA75MnU=",
 				"peer_public_key":"Cr8hWlKvtDt7nrvf+f0brNQQzabAqrjfBvas9pmowjo="
 			}`),
-			missingFeatureHint: "WireGuard is not included in this build",
+			// Without with_gvisor the error is "gVisor is not included in this
+			// build"; without with_wireguard it is "WireGuard is not included
+			// in this build". Both mean "not supported by this build".
+			missingFeatureHint: "is not included in this build",
 		},
 		{
 			name: "ssh-domain",
