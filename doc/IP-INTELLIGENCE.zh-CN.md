@@ -58,10 +58,11 @@
 | 位置 | 作用 |
 | --- | --- |
 | `internal/geoip/geoip.go` | 区域字段（`ip_observed_region` / `ip_registered_region`） |
-| `internal/ipintel/` | 类型判定服务、Provider 接口、四种内置适配器 |
+| `internal/ipintel/` | 类型判定服务、Provider 接口（`Doer` 可注入请求路径 + `Service.ClassifyVia`）、四种内置适配器、按 IP 的判定缓存 |
+| `internal/netutil/outbound_http.go` | `NewOutboundHTTPClient` / `NewOutboundTransport`：把 Provider 请求绑定到节点 outbound，使查询从该节点出口离开 |
 | `internal/node/ipprofile.go` | 节点运行时 IP 画像（原子字段） |
 | `internal/probe/manager.go` | 出口探测成功后调用 `IPLookup` 富化并写回节点（查询走节点自身出口，且仅在出口 IP 变化时触发） |
-| `internal/topology/pool.go` | `UpdateNodeIPProfile`；出口 IP 变化时自动清空旧画像 |
+| `internal/topology/feedback.go` | `UpdateNodeIPProfile`；`applyFeedback` 在出口 IP 变化时清空旧画像，重新武装判定 |
 | `internal/state/migrations/cache/000003_node_ip_profile.*` | `nodes_dynamic` 新增画像列 |
 | `internal/service/control_plane_platform.go` | 节点 API 输出 `ip_type` / `is_proxy` / `proxy_*` 等字段 |
 | `webui/src/features/nodes/` | 列表与详情展示网络类型徽章与「代理/干净」 |

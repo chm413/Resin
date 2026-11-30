@@ -32,8 +32,11 @@ type Subscription struct {
 	UserAgent                 string `json:"user_agent"`
 	UpdateIntervalNs          int64  `json:"update_interval_ns"`
 	Enabled                   bool   `json:"enabled"`
+	DefaultRoutingDisabled    bool   `json:"default_routing_disabled"`
 	Ephemeral                 bool   `json:"ephemeral"`
 	IncrementalAliveNodes     bool   `json:"incremental_alive_nodes"`
+	ChainProxy                bool   `json:"chain_proxy"`
+	ChainRelay                bool   `json:"chain_relay"`
 	EphemeralNodeEvictDelayNs int64  `json:"ephemeral_node_evict_delay_ns"`
 	CreatedAtNs               int64  `json:"created_at_ns"`
 	UpdatedAtNs               int64  `json:"updated_at_ns"`
@@ -73,6 +76,7 @@ type NodeStatic struct {
 // The IP* fields hold derived egress-IP intelligence (native/broadcast and
 // optional proxy reputation).
 type NodeDynamic struct {
+	ChainProxy                         bool   `json:"chain_proxy"`
 	Hash                               string `json:"hash"`
 	FailureCount                       int    `json:"failure_count"`
 	CircuitOpenSince                   int64  `json:"circuit_open_since"`
@@ -94,6 +98,7 @@ type NodeDynamic struct {
 
 // NodeLatency holds per-domain latency statistics for a node.
 type NodeLatency struct {
+	ChainProxy    bool   `json:"chain_proxy"`
 	NodeHash      string `json:"node_hash"`
 	Domain        string `json:"domain"`
 	EwmaNs        int64  `json:"ewma_ns"`

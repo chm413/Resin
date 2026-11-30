@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/Resinat/Resin/internal/node"
 	"github.com/sagernet/sing-box/adapter"
 	M "github.com/sagernet/sing/common/metadata"
 )
@@ -36,14 +38,31 @@ type OutboundHTTPOptions struct {
 	OnConnLifecycle func(op ConnLifecycleOp)
 }
 
-// NewOutboundTransport builds an http.Transport whose dials are opened through
-// outbound, so every request made with it exits through that proxy node.
-func NewOutboundTransport(outbound adapter.Outbound, opts OutboundHTTPOptions) *http.Transport {
+// OutboundHTTPResult retains the actual connection's relay on success and failure.
+type OutboundHTTPResult struct {
+	Body    []byte
+	Latency time.Duration
+	Relay   node.RelayInfo
+}
+
+// outboundTransport builds an http.Transport whose dials are opened through
+// outbound. onDial, when non-nil, receives the identity of every connection
+// that was dialled successfully.
+func outboundTransport(
+	outbound adapter.Outbound,
+	opts OutboundHTTPOptions,
+	onDial func(node.RelayInfo),
+) *http.Transport {
 	return &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			conn, err := outbound.DialContext(ctx, network, M.ParseSocksaddr(addr))
+			conn, err := outbound.DialContext(WithoutHTTPTrace(ctx), network, M.ParseSocksaddr(addr))
 			if err != nil {
 				return nil, err
+			}
+			// Target TLS setup precedes GotConn and may fail. Retain the actual
+			// proxy connection's identity as soon as its dial has completed.
+			if onDial != nil {
+				onDial(node.RelayInfoFromConn(conn))
 			}
 			if opts.OnConnLifecycle != nil {
 				opts.OnConnLifecycle(ConnLifecycleOpen)
@@ -54,6 +73,12 @@ func NewOutboundTransport(outbound adapter.Outbound, opts OutboundHTTPOptions) *
 		DisableKeepAlives: true,
 		ForceAttemptHTTP2: true,
 	}
+}
+
+// NewOutboundTransport builds an http.Transport whose dials are opened through
+// outbound, so every request made with it exits through that proxy node.
+func NewOutboundTransport(outbound adapter.Outbound, opts OutboundHTTPOptions) *http.Transport {
+	return outboundTransport(outbound, opts, nil)
 }
 
 // NewOutboundHTTPClient builds an http.Client that routes every request through
@@ -75,12 +100,23 @@ func HTTPGetViaOutbound(
 	outbound adapter.Outbound,
 	url string,
 	opts OutboundHTTPOptions,
-) ([]byte, time.Duration, error) {
+) (result OutboundHTTPResult, err error) {
 	if outbound == nil {
-		return nil, 0, fmt.Errorf("outbound fetch: outbound is nil")
+		return result, fmt.Errorf("outbound fetch: outbound is nil")
 	}
+	var relay atomic.Pointer[node.RelayInfo]
+	var latency atomic.Int64
+	defer func() {
+		result.Latency = time.Duration(latency.Load())
+		if info := relay.Load(); info != nil {
+			result.Relay = *info
+			err = info.WrapError(err)
+		}
+	}()
 
-	transport := NewOutboundTransport(outbound, opts)
+	transport := outboundTransport(outbound, opts, func(info node.RelayInfo) {
+		relay.Store(&info)
+	})
 
 	client := &http.Client{
 		Transport: transport,
@@ -88,7 +124,7 @@ func HTTPGetViaOutbound(
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, 0, err
+		return result, err
 	}
 
 	userAgent := opts.UserAgent
@@ -97,13 +133,17 @@ func HTTPGetViaOutbound(
 	}
 	req.Header.Set("User-Agent", userAgent)
 
-	var start time.Time
-	var latency time.Duration
+	var start atomic.Pointer[time.Time]
 	trace := &httptrace.ClientTrace{
-		TLSHandshakeStart: func() { start = time.Now() },
+		GetConn: func(string) { relay.Store(nil) },
+		GotConn: func(conn httptrace.GotConnInfo) {
+			info := node.RelayInfoFromConn(conn.Conn)
+			relay.Store(&info)
+		},
+		TLSHandshakeStart: func() { now := time.Now(); start.Store(&now) },
 		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
-			if err == nil {
-				latency = time.Since(start)
+			if began := start.Load(); err == nil && began != nil {
+				latency.Store(int64(time.Since(*began)))
 			}
 		},
 	}
@@ -111,20 +151,21 @@ func HTTPGetViaOutbound(
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, err
+		return result, err
 	}
 	defer resp.Body.Close()
 
 	if opts.RequireStatusOK && resp.StatusCode != http.StatusOK {
-		return nil, latency, fmt.Errorf("outbound fetch: unexpected status %d from %s", resp.StatusCode, url)
+		return result, fmt.Errorf("outbound fetch: unexpected status %d from %s", resp.StatusCode, url)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, latency, err
+		return result, err
 	}
 
-	return body, latency, nil
+	result.Body = body
+	return result, nil
 }
 
 // connCloseHook wraps a net.Conn and calls onClose exactly once on Close.
@@ -134,6 +175,8 @@ type connCloseHook struct {
 	closeOnce sync.Once
 	closeErr  error
 }
+
+func (c *connCloseHook) Upstream() any { return c.Conn }
 
 func (c *connCloseHook) Close() error {
 	c.closeOnce.Do(func() {

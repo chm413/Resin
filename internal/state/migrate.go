@@ -30,8 +30,16 @@ const (
 	stateVersionPlatformRegexFilterRules         = 9
 	stateVersionSubscriptionUserAgent            = 10
 	stateVersionPlatformIPFilters                = 11
-	stateLatestVersion                           = stateVersionPlatformIPFilters
-	stateLegacyBaselineVersion                   = stateVersionAddFixedAccountHeader
+	// Fork note: upstream (Resinat/Resin) also used versions 10 and 11 for the
+	// subscription chain-proxy and default-routing migrations. Versions 10/11
+	// are already applied on databases created by this fork's releases, so the
+	// upstream migrations are renumbered instead of the fork ones: reusing a
+	// version number would either skip a migration or re-run one against a
+	// database that already has the column.
+	stateVersionSubscriptionChainProxy     = 12
+	stateVersionSubscriptionDefaultRouting = 13
+	stateLatestVersion                     = stateVersionSubscriptionDefaultRouting
+	stateLegacyBaselineVersion             = stateVersionAddFixedAccountHeader
 
 	stateBaseSchemaMigration = stateMigrationsPath + "/000001_state_base.up.sql"
 )

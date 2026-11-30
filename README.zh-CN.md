@@ -5,12 +5,12 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/Resinat/Resin/releases"><img src="https://img.shields.io/github/v/release/Resinat/Resin?style=flat-square&label=release&sort=semver" alt="Release" /></a>
-  <a href="https://github.com/Resinat/Resin/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Resinat/Resin/release.yml?style=flat-square&label=release%20pipeline" alt="Release Pipeline" /></a>
-  <a href="https://github.com/Resinat/Resin/pkgs/container/resin"><img src="https://img.shields.io/badge/ghcr-ghcr.io%2Fresinat%2Fresin-2496ED?style=flat-square&logo=docker&logoColor=white" alt="GHCR Image" /></a>
-  <a href="https://github.com/Resinat/Resin/blob/master/LICENSE"><img src="https://img.shields.io/github/license/Resinat/Resin?style=flat-square" alt="License" /></a>
-  <a href="https://github.com/Resinat/Resin/blob/master/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/Resinat/Resin?style=flat-square" alt="Go Version" /></a>
-  <a href="https://github.com/Resinat/Resin/releases"><img src="https://img.shields.io/badge/support-linux%20%7C%20macOS%20%7C%20windows%20%C2%B7%20amd64%20%7C%20arm64-0A7EA4?style=flat-square" alt="Support Matrix" /></a>
+  <a href="https://github.com/chm413/Resin/releases"><img src="https://img.shields.io/github/v/release/chm413/Resin?style=flat-square&label=release&sort=semver" alt="Release" /></a>
+  <a href="https://github.com/chm413/Resin/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/chm413/Resin/release.yml?style=flat-square&label=release%20pipeline" alt="Release Pipeline" /></a>
+  <a href="https://github.com/chm413/Resin/pkgs/container/resin"><img src="https://img.shields.io/badge/ghcr-ghcr.io%2Fchm413%2Fresin-2496ED?style=flat-square&logo=docker&logoColor=white" alt="GHCR Image" /></a>
+  <a href="https://github.com/chm413/Resin/blob/master/LICENSE"><img src="https://img.shields.io/github/license/chm413/Resin?style=flat-square" alt="License" /></a>
+  <a href="https://github.com/chm413/Resin/blob/master/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/chm413/Resin?style=flat-square" alt="Go Version" /></a>
+  <a href="https://github.com/chm413/Resin/releases"><img src="https://img.shields.io/badge/support-linux%20%7C%20macOS%20%7C%20windows%20%C2%B7%20amd64%20%7C%20arm64-0A7EA4?style=flat-square" alt="Support Matrix" /></a>
   <a href="DESIGN.md"><img src="https://img.shields.io/badge/docs-DESIGN.md-1F6FEB?style=flat-square" alt="Design Docs" /></a>
 </p>
 
@@ -24,6 +24,7 @@
 
 - **海量接管**：轻松管理十万级规模的代理节点。高性能，原生支持高并发。
 - **智能调度与熔断**：全自动的 **被动+主动** 健康探测、出口 IP 探测、延迟分析，精准剔除坏节点。采用 P2C 算法结合按域名的延迟加权评分，智能选择最优节点。
+- **智能链式代理**：为落地节点自动匹配合适的跳板，无需逐个配置代理链。
 - **业务友好的粘性代理**：让同一业务账号优先绑定同一出口 IP，节点异常时自动切换同 IP 节点，在多数场景下减少业务波动。
 - **多种接入方式**：同时支持 HTTP 正向代理、SOCKS5 正向代理与 URL 反向代理，适配不同客户端与集成形态。
 - **多接入点管理**：可在 WebUI 热添加监听端口，并分别控制每个端口是否开放管理页面、HTTP 正向代理、HTTP 反向代理和 SOCKS5。
@@ -80,7 +81,7 @@
 # docker-compose.yml
 services:
   resin:
-    image: ghcr.io/resinat/resin:latest
+    image: ghcr.io/chm413/resin:latest
     container_name: resin
     restart: unless-stopped
     environment:
@@ -209,7 +210,7 @@ curl http://127.0.0.1:2260/my-token/MyPlatform/https/api.ipify.org
 在此之前，先了解两个概念：
 
 ### 🎯 核心概念：平台 (Platform) 与 账号 (Account)
-- **平台 (Platform)**：节点的隔离池。你可以通过规则筛选节点（例如只使用“美国”节点）组建成一个专有池。系统默认存在一个装载所有可用节点的 `Default` 平台。
+- **平台 (Platform)**：节点的隔离池。你可以通过规则筛选节点（例如只使用“美国”节点）组建成一个专有池。系统内置 `Default` 平台，默认接纳所有允许默认路由的可用节点。
 - **账号 (Account)**：业务侧的唯一标识（如 `Tom` 或 `user_1`）。携带特定 Account 的请求，Resin 会优先为其分配稳定的出口节点；当节点不可用时，会重试并优先切换到同 IP 节点，以降低业务侧适配成本。
 
 ### 粘性代理接入格式
@@ -312,7 +313,7 @@ curl "http://127.0.0.1:2260/my-token/MyPlatform/https/api.example.com/v1/orders"
 <details>
 <summary><b>方式一：运行预编译二进制文件</b></summary>
 <br>
-前往项目的 <a href="https://github.com/Resinat/Resin/releases">Release</a> 页面，下载适合你操作系统架构的程序包。解压得到单个二进制文件 <code>resin</code>。
+前往项目的 <a href="https://github.com/chm413/Resin/releases">Release</a> 页面，下载适合你操作系统架构的程序包。解压得到单个二进制文件 <code>resin</code>。
 
 ```bash
 RESIN_ADMIN_TOKEN=【管理面板密码】 \
@@ -345,7 +346,7 @@ RESIN_PORT=2260
 
 ```bash
 # 1. 下载 Resin 源码
-git clone https://github.com/Resinat/Resin.git
+git clone https://github.com/chm413/Resin.git
 
 # 2. 编译 WebUI
 cd Resin/webui
@@ -392,3 +393,9 @@ RESIN_PORT=2260 \
 - **禁止用途**：不得将本项目用于未授权访问、规避控制措施、欺诈、攻击、滥发请求或其他违法违规活动。
 - **无担保条款**：本项目按“现状（AS IS）”提供，不附带任何明示或默示担保（包括但不限于适销性、特定用途适用性、非侵权）。
 - **责任限制**：在适用法律允许的最大范围内，作者与贡献者不对因使用或无法使用本项目导致的任何直接、间接、附带或衍生损失承担责任。
+
+---
+
+## 🔗 友情链接
+
+- [Linux.do](https://linux.do/)

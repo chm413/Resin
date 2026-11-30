@@ -7,12 +7,12 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/Resinat/Resin/releases"><img src="https://img.shields.io/github/v/release/Resinat/Resin?style=flat-square&label=release&sort=semver" alt="Release" /></a>
-  <a href="https://github.com/Resinat/Resin/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Resinat/Resin/release.yml?style=flat-square&label=release%20pipeline" alt="Release Pipeline" /></a>
-  <a href="https://github.com/Resinat/Resin/pkgs/container/resin"><img src="https://img.shields.io/badge/ghcr-ghcr.io%2Fresinat%2Fresin-2496ED?style=flat-square&logo=docker&logoColor=white" alt="GHCR Image" /></a>
-  <a href="https://github.com/Resinat/Resin/blob/master/LICENSE"><img src="https://img.shields.io/github/license/Resinat/Resin?style=flat-square" alt="License" /></a>
-  <a href="https://github.com/Resinat/Resin/blob/master/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/Resinat/Resin?style=flat-square" alt="Go Version" /></a>
-  <a href="https://github.com/Resinat/Resin/releases"><img src="https://img.shields.io/badge/support-linux%20%7C%20macOS%20%7C%20windows%20%C2%B7%20amd64%20%7C%20arm64-0A7EA4?style=flat-square" alt="Support Matrix" /></a>
+  <a href="https://github.com/chm413/Resin/releases"><img src="https://img.shields.io/github/v/release/chm413/Resin?style=flat-square&label=release&sort=semver" alt="Release" /></a>
+  <a href="https://github.com/chm413/Resin/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/chm413/Resin/release.yml?style=flat-square&label=release%20pipeline" alt="Release Pipeline" /></a>
+  <a href="https://github.com/chm413/Resin/pkgs/container/resin"><img src="https://img.shields.io/badge/ghcr-ghcr.io%2Fchm413%2Fresin-2496ED?style=flat-square&logo=docker&logoColor=white" alt="GHCR Image" /></a>
+  <a href="https://github.com/chm413/Resin/blob/master/LICENSE"><img src="https://img.shields.io/github/license/chm413/Resin?style=flat-square" alt="License" /></a>
+  <a href="https://github.com/chm413/Resin/blob/master/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/chm413/Resin?style=flat-square" alt="Go Version" /></a>
+  <a href="https://github.com/chm413/Resin/releases"><img src="https://img.shields.io/badge/support-linux%20%7C%20macOS%20%7C%20windows%20%C2%B7%20amd64%20%7C%20arm64-0A7EA4?style=flat-square" alt="Support Matrix" /></a>
   <a href="DESIGN.md"><img src="https://img.shields.io/badge/docs-DESIGN.md-1F6FEB?style=flat-square" alt="Design Docs" /></a>
 </p>
 
@@ -26,6 +26,7 @@ It helps shield your services from unstable underlying proxy nodes by aggregatin
 
 - **Massive-scale management**: Easily handles 100k+ proxy nodes with native high-concurrency performance.
 - **Smart scheduling and circuit breaking**: Fully automated **passive + active** health checks, outbound IP probing, and latency analysis to remove bad nodes precisely. Uses P2C plus domain-aware latency-weighted scoring for optimal node selection.
+- **Smart proxy chaining**: Automatically matches exit nodes with suitable relays, so you don't have to configure each proxy chain individually.
 - **Business-friendly sticky proxying**: Keeps the same business account bound to a stable outbound IP. If a node fails, Resin seamlessly switches to another node with the same IP.
 - **Multiple access modes**: Supports HTTP forward proxy, SOCKS5 forward proxy, and URL-based reverse proxy for different clients and integration styles.
 - **Multiple inbound endpoints**: Add hot-reloaded listening ports in the WebUI and independently control admin-console, HTTP forward, HTTP reverse, and SOCKS5 access on each port.
@@ -80,7 +81,7 @@ Docker Compose is the recommended quick-start path:
 # docker-compose.yml
 services:
   resin:
-    image: ghcr.io/resinat/resin:latest
+    image: ghcr.io/chm413/resin:latest
     container_name: resin
     restart: unless-stopped
     environment:
@@ -218,7 +219,7 @@ First, understand two core concepts:
 
 ### 🎯 Core Concepts: Platform and Account
 
-- **Platform**: An isolated node pool. You can build it with filters (for example, only US nodes). Resin provides a default `Default` platform containing all available nodes.
+- **Platform**: An isolated node pool. You can build it with filters (for example, only US nodes). The built-in `Default` platform accepts all available nodes that allow default routing by default.
 - **Account**: A unique business identity (for example `Tom` or `user_1`). For requests carrying an Account, Resin anchors traffic to a dedicated high-quality outbound node. If that node fails, Resin retries seamlessly and switches to another node with the same IP.
 
 ### Sticky proxy access formats
@@ -326,7 +327,7 @@ If you are a developer and want AI to help modify an existing project for native
 <details>
 <summary><b>Option 1: Run prebuilt binary</b></summary>
 <br>
-Go to the project's <a href="https://github.com/Resinat/Resin/releases">Release</a> page and download the package for your OS/architecture. After extraction, run the single binary <code>resin</code>.
+Go to the project's <a href="https://github.com/chm413/Resin/releases">Release</a> page and download the package for your OS/architecture. After extraction, run the single binary <code>resin</code>.
 
 ```bash
 RESIN_ADMIN_TOKEN=<admin-dashboard-password> \
@@ -359,7 +360,7 @@ Prerequisites: Go 1.26.10 and Node.js installed.
 
 ```bash
 # 1. Clone Resin source
-git clone https://github.com/Resinat/Resin.git
+git clone https://github.com/chm413/Resin.git
 
 # 2. Build WebUI
 cd Resin/webui
@@ -395,6 +396,11 @@ RESIN_PORT=2260 \
   - **A**: If `RESIN_PROXY_TOKEN` is non-empty, the client must send SOCKS5 username/password authentication. If it is explicitly set to an empty string, `NO AUTH` is also allowed.
 - **Q: How to write reverse-proxy paths for WebSocket (ws/wss)?**
   - **A**: In the URL path, the protocol field must still be `http` or `https` (not `ws`/`wss`). Resin auto-detects and handles WebSocket upgrade.
+---
+
+## 🔗 Friends
+
+- [Linux.do](https://linux.do/)
 
 ---
 
